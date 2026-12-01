@@ -36,10 +36,14 @@ class Selection:
     #: patches than were saved, the menu as it opens -- and the next save
     #: writes the file without them.
     dropped_patches: list[str] = field(default_factory=list)
+    show_hidden: bool = False
 
     def payload(self) -> dict:
         """All saved preferences, including disabled values."""
-        data: dict[str, object] = {"patches": self.patches}
+        data: dict[str, object] = {
+            "patches": self.patches,
+            "show_hidden": self.show_hidden,
+        }
         for patch in ALL_PATCHES:
             if patch.setting is not None:
                 data[patch.setting.key] = patch.setting.to_cache(self.options)
@@ -149,6 +153,7 @@ def load() -> Selection | None:
         patches=[p for p in saved if p in known],
         dropped_patches=[p for p in saved if p not in known],
         options=options,
+        show_hidden=data.get("show_hidden") is True,
     )
 
 

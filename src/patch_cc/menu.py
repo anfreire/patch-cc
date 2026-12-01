@@ -44,7 +44,6 @@ from .patches import (
     ALL_PATCHES,
     DEFAULT_BRAND,
     DEFAULT_SUFFIX,
-    GROUP_ORDER,
     Options,
     Patch,
     by_group,
@@ -164,6 +163,7 @@ class MenuModel:
     #: Custom models submenu, seeded and saved exactly like every other choice here.
     custom_models: list[CustomModel] = field(default_factory=list)
     endpoint: str = ""
+    show_hidden: bool = False
     pending_key: str | None = field(default=None, repr=False)
     #: Why the saved selection was passed over at seed time, if it was -- shown
     #: once when the menu opens, since the next apply overwrites that file.
@@ -192,8 +192,9 @@ class MenuModel:
         model.custom_models = list(seed.options.custom_models)
         model.endpoint = seed.options.endpoint
         model.pins = dict(seed.options.subagent_models)
-        for group in GROUP_ORDER:
-            for patch in by_group().get(group, []):
+        model.show_hidden = seed.show_hidden
+        for patches in by_group(show_hidden=True).values():
+            for patch in patches:
                 model.patch_rows[patch.id] = PatchRow(patch, patch.id in seed.patches)
 
         brand = seed.options.brand
@@ -217,8 +218,8 @@ class MenuModel:
 
     def rows(self) -> list[Row]:
         rows: list[Row] = []
-        for group in GROUP_ORDER:
-            offered = [self.patch_rows[patch.id] for patch in by_group().get(group, [])]
+        for group, patches in by_group(show_hidden=self.show_hidden).items():
+            offered = [self.patch_rows[patch.id] for patch in patches]
             if offered:
                 rows.append(HeaderRow(group))
                 rows.extend(offered)
@@ -260,7 +261,7 @@ class MenuModel:
             endpoint=self.endpoint,
         )
         rows = [pid for pid, row in self.patch_rows.items() if row.on]
-        return cache.Selection(rows, options)
+        return cache.Selection(rows, options, show_hidden=self.show_hidden)
 
     def baked(self) -> cache.Selection:
         """The selection as applying would record it on this build."""
@@ -452,12 +453,19 @@ class ConfirmModal:
     """A centered yes/no question; caution gets an amber frame."""
 
     def __init__(
-        self, question: str, action: str, *, tone: str = _ACCENT, width: int = 52
+        self,
+        question: str,
+        action: str,
+        *,
+        tone: str = _ACCENT,
+        width: int = 52,
+        titled: bool = True,
     ) -> None:
         self.question = question
         self.action = action
         self.tone = tone
         self.width = width
+        self.titled = titled
         self.finish: Callable[[object], None] = lambda result: None
 
     def handle(self, key: str) -> None:
@@ -477,7 +485,7 @@ class ConfirmModal:
             box=box.ROUNDED,
             border_style=self.tone,
             padding=(1, 3),
-            title=Text(self.action, style=f"bold {self.tone}"),
+            title=Text(self.action, style=f"bold {self.tone}") if self.titled else None,
             title_align="center",
         )
 
@@ -789,6 +797,8 @@ class MenuApp:
             self._start_doctor()
         elif key == "r":
             self._confirm_restore()
+        elif key == "h" and not self.model.show_hidden:
+            self._confirm_hidden()
 
     def _activate(self, row: PatchRow) -> None:
         """Enter on a patch: toggle plain ones, configure configurable ones."""
@@ -1365,6 +1375,20 @@ class MenuApp:
             answered,
         )
 
+    def _confirm_hidden(self) -> None:
+        def answered(show: object) -> None:
+            self.model.show_hidden = bool(show)
+
+        self._push(
+            ConfirmModal(
+                "Hidden patches should be used carefully.",
+                "show",
+                tone=_WARN,
+                titled=False,
+            ),
+            answered,
+        )
+
     def _request_quit(self) -> None:
         if self.view == "select" and self._unsaved():
 
@@ -1485,7 +1509,7 @@ class MenuApp:
         self._start_worker(
             "doctor",
             "Checking every patch against a clean bundle …",
-            lambda: doctor.dryrun(self.model.pristine),
+            lambda: doctor.dryrun(self.model.pristine, self.model.show_hidden),
         )
 
     def _start_restore(self) -> None:

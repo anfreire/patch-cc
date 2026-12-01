@@ -49,9 +49,13 @@ def default_ids() -> list[str]:
     return [patch.id for patch in ALL_PATCHES if patch.default]
 
 
-def by_group() -> dict[str, list[Patch]]:
+def listed(show_hidden: bool) -> list[Patch]:
+    return [patch for patch in ALL_PATCHES if show_hidden or not patch.hidden]
+
+
+def by_group(*, show_hidden: bool) -> dict[str, list[Patch]]:
     grouped: dict[str, list[Patch]] = {group: [] for group in GROUP_ORDER}
-    for patch in ALL_PATCHES:
+    for patch in listed(show_hidden):
         grouped.setdefault(patch.group, []).append(patch)
     return grouped
 
@@ -68,4 +72,5 @@ __all__ = [
     "default_ids",
     "derived_brand",
     "ids",
+    "listed",
 ]

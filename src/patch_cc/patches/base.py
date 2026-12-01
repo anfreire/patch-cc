@@ -337,6 +337,7 @@ class Patch:
     group: str
     fn: PatchFn
     default: bool = True
+    hidden: bool = False
     #: Anchors to report on when this patch stops matching.
     anchors: tuple[str, ...] = ()
     #: How this patch's configurable value is stored, for the patches that carry

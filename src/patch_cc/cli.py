@@ -210,7 +210,8 @@ def cmd_doctor(args) -> int:
     if target is None:
         return 1
     test_bundle, label = target
-    result = doctor.dryrun(test_bundle)
+    saved = cache.load()
+    result = doctor.dryrun(test_bundle, saved is not None and saved.show_hidden)
     # An unparseable bundle is refused by `apply`, so there is nothing honest to
     # bake; the defect line below already owns that verdict.
     run = doctor.smoke(test_bundle, result) if result.defect is None else None

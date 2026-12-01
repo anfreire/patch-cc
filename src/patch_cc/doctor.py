@@ -29,7 +29,7 @@ from .bun import Bundle, container
 from .bun.errors import BunError
 from .custom_models import CustomModel
 from .patcher import build_manifest, landed_ids, read_manifest
-from .patches import ALL_PATCHES, Options, Outcome, Patch
+from .patches import Options, Outcome, Patch, listed
 from .patches.agents import (
     INHERIT,
     BuiltinAgent,
@@ -165,7 +165,7 @@ def _synthetic_options(agents: list[BuiltinAgent], models: list[str]) -> Options
     )
 
 
-def dryrun(bundle: Bundle) -> DryRun:
+def dryrun(bundle: Bundle, show_hidden: bool = False) -> DryRun:
     """Run every patch against the bundle without writing anything.
 
     The patches are *composed*, exactly as one pass of ``apply``'s fixpoint
@@ -193,7 +193,7 @@ def dryrun(bundle: Bundle) -> DryRun:
     options = _synthetic_options(result.agents, result.models)
 
     current = source
-    for patch in ALL_PATCHES:
+    for patch in listed(show_hidden):
         current, outcome = patch.run(current, options)
         result.results.append((patch, outcome))
         if patch.anchors:
