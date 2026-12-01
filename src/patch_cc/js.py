@@ -550,11 +550,13 @@ class Source:
     def values(self, node: Node | None) -> Iterator[Node]:
         """The values this expression can stand for, by the grammar's own routing.
 
-        A ternary answers with either branch, parentheses and a comma sequence
-        with their last expression, an assignment with the value it assigns,
-        ``&&``/``||``/``??`` with either side, and a name with every value
-        written to the binding it names, in whichever module declares it;
-        everything else -- a call, a member read, a literal, a name nothing here
+        A ternary answers with either branch, parentheses, a comma sequence and
+        a ``return`` with their last expression, an assignment with the value
+        it assigns, ``&&``/``||``/``??`` with either side, a name with every
+        value written to the binding it names, in whichever module declares it,
+        and a call handed nothing with whatever the functions it can call
+        return; everything else -- a call handed something, whose answer is
+        that something's, a member read, a literal, a name nothing here
         declares -- is a value of its own. Identity by membership among these is
         the rule the custom-model resolvers state for their rejection (2.1.234
         wraps one in a dead recognizer, and the exact spelling reads a
@@ -580,7 +582,7 @@ class Source:
             for field in ("consequence", "alternative"):
                 yield from self._values(node.child_by_field_name(field), seen)
             return
-        if node.type in ("parenthesized_expression", "sequence_expression"):
+        if node.type in _LAST:
             parts = [child for child in children(node) if child.type != "comment"]
             if parts:
                 yield from self._values(parts[-1], seen)
@@ -594,20 +596,20 @@ class Source:
                 for field in ("left", "right"):
                     yield from self._values(node.child_by_field_name(field), seen)
                 return
-        written = self._written(node)
-        if written is None:
+        behind = self._behind(node)
+        if behind is None:
             yield node
             return
-        for value in written:
+        for value in behind:
             if value.id not in seen:
                 seen.add(value.id)
                 yield from self._values(value, seen)
 
     def walk(self, node: Node | None) -> Iterator[Node]:
-        """Every node under ``node``, and what each name among them stands for."""
+        """Every node under ``node``, and what each name or call there stands for."""
         for part in _walk(node, scoped=False):
             yield part
-            for value in self._written(part) or ():
+            for value in self._behind(part) or ():
                 yield from self.values(value)
 
     def portable(self, value: Node | None, site: Node) -> bool:
@@ -625,6 +627,27 @@ class Source:
             for read in _walk(value, scoped=False)
             if read.type in _READS and _Name.of(read).writer is None
         )
+
+    def _behind(self, node: Node) -> list[Node] | None:
+        """What a name or a call handed nothing reads through to, else ``None``."""
+        written = self._written(node)
+        return self._answered(node) if written is None else written
+
+    def _answered(self, call: Node) -> list[Node] | None:
+        """Every answer of a call handed nothing, if all it can call says theirs."""
+        handed = call.child_by_field_name("arguments")
+        if (
+            call.type != "call_expression"
+            or handed is None
+            or handed.type != "arguments"
+            or handed.named_children
+        ):
+            return None
+        called = list(self.values(call.child_by_field_name("function")))
+        answers = [answer for fn in called if (answer := _returned(fn)) is not None]
+        if not called or len(answers) < len(called):
+            return None
+        return [value for answer in answers for value in answer]
 
     def _written(self, read: Node) -> list[Node] | None:
         """Every value written to what ``read`` reads, if its module declares it."""
@@ -1068,8 +1091,29 @@ _WRITES: dict[str, tuple[tuple[str, ...], Callable[[Node], Node | None]]] = {
 _WRITTEN: dict[str, Callable[[Source, Node], Node | None]] = {
     "variable_declarator": lambda _, writer: writer.child_by_field_name("value"),
     "assignment_expression": lambda _, writer: writer.child_by_field_name("right"),
+    "function_declaration": lambda _, writer: writer,
     "import_specifier": lambda source, writer: source._exported(writer),
 }
+
+#: What answers with its last expression.
+_LAST = ("parenthesized_expression", "sequence_expression", "return_statement")
+
+#: The functions a call answers with the returns of, not an iterator over them.
+_ANSWERING = ("function_declaration", "function_expression", "arrow_function")
+
+
+def _returned(function: Node) -> list[Node] | None:
+    """What a call of ``function`` answers with, ``None`` where only running says."""
+    block = body(function)
+    if (
+        block is None
+        or function.type not in _ANSWERING
+        or function.children[0].type == "async"
+    ):
+        return None
+    if block.type != "statement_block":
+        return [block]
+    return every(block, of_type("return_statement"), scoped=True)
 
 
 def _held_by(construct: Node, fields: tuple[str, ...]) -> Node | None:

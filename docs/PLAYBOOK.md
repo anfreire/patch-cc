@@ -45,8 +45,8 @@ between two names has to be stated.
 |---|---|---|
 | `source.find(name)` | where is this authored name? | substring anchors — the name is the *whole* node, so `agentType` is not `subagentType` and `spinnerTipsEnabled` is not `spinnerTipsEnabledAt` |
 | `source.literals(text)` | which strings say this? | a climb from a byte hit to the literal around it; prose is asked what it says, once per literal |
-| `source.values(node)` | what can this expression stand for? | reading a value only where it is written — a name stands for every value written to the binding it names, found by JavaScript's own scoping in its module or, through an `import`, the module exporting it; a ternary, `&&`/`\|\|`/`??`, a sequence or an assignment for each value it can answer |
-| `source.walk(node)` | what is under this value? | a subtree search, which reads a list upstream moved into a constant as gone; a name under the value counts as what it stands for, one step deep, so what that value was built from stays out |
+| `source.values(node)` | what can this expression stand for? | reading a value only where it is written — a name stands for every value written to the binding it names, found by JavaScript's own scoping in its module or, through an `import`, the module exporting it; a call handed nothing for what its function returns; a ternary, `&&`/`\|\|`/`??`, a sequence or an assignment for each value it can answer |
+| `source.walk(node)` | what is under this value? | a subtree search, which reads a list upstream moved into a constant as gone; a name or a call handed nothing under the value counts as what it stands for, one step deep, so what that value was built from stays out |
 | `props(node)` | which properties does this object carry? | prop **order** and adjacency; `object` vs `object_pattern` (passed vs received) |
 | `parameters(fn)` / `positional(fn)` | what does this function take? | destructuring-head matchers, and their declarator-edge bounds |
 | `body(fn)` | what does this function do? | body matchers, which break when upstream grows a statement inside one |
@@ -219,6 +219,18 @@ because the module was the bundle:
   exported declaration, a default or namespace import, an `export *`, and a
   name the grammar misreads (below) are not, and the name reads as a value
   nothing here can see.
+
+  A function is one more place a value is declared. A call handed nothing
+  answers what its function returns, so a list moved behind a helper is read
+  as the list it still is; a call handed something stays a value of its own,
+  because what it answers is a question about what it was handed, and two
+  matchers know a call by exactly that. 2.1.333 gave the effort-cap layer list
+  a second reader and moved it out of the first, into a function both call: a
+  read that stopped at the call found the loop, both names and no list, and
+  `custom-models` was dropped with every anchor standing. The same move made
+  by hand on 2.1.332 to the other literals read this way cost the Task model
+  list and an agent, and left the model table and an `effortLevel` schema
+  unwritten under a green tick.
 
   A value found that way is valid where it stands, not wherever it is pasted.
   A patch that copies one into another site proves it means the same there
@@ -649,9 +661,10 @@ or the exception that broke a patch, that the other shows.
    weaker structural claim (one more `props` membership, one fewer assumption
    about which node the edit hangs off) that holds on both shapes, never a
    second branch: a branch on which shape a build ships is a claim per shape,
-   and the next shape has none. A value moved into a name, or into another
-   module, is not a second shape: read it through (`source.values`,
-   `source.walk`) and the one rule covers both.
+   and the next shape has none. A value moved into a name, into another
+   module, or behind a helper handed nothing is not a second shape: read it
+   through (`source.values`, `source.walk`) and the one rule covers all of
+   them.
 
 5. Re-run `doctor` until the patch (and each expected sub-step) is green, then
    apply to a real binary and check the behaviour at runtime.
@@ -1229,7 +1242,9 @@ message a clamped pick gets — "set by your settings" — is then true.
 Identity: the list whose elements are the layers — what a `for ... of` walks
 when its body reads `modelSettings` off the element it binds and reads
 `maxEffortLevel` anywhere — read through to the list literal it stands for,
-in place or named (`Source.values`). Only `modelSettings` is tied to the
+in place, named, or returned by a helper (`Source.values`): from 2.1.333 a
+side-query precheck reads the same list, so the layer belongs in the list
+and not at one reader of it. Only `modelSettings` is tied to the
 element: the cap the baked layer feeds is read off an entry of it, and the
 one read off the element is the layer-wide fallback, which that layer never
 sets. Reads, not writes: a loop that only initialises the two names walks no
