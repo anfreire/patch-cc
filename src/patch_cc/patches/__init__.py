@@ -16,7 +16,7 @@ at a model nothing registered.
 
 from __future__ import annotations
 
-from . import agents, chrome, custom_models, output, streaming, thinking
+from . import agents, chrome, custom_models, output, peers, streaming, thinking
 from .base import (
     DEFAULT_BRAND,
     DEFAULT_SUFFIX,
@@ -36,6 +36,7 @@ ALL_PATCHES: list[Patch] = [
     *custom_models.PATCHES,
     *agents.PATCHES,
     *chrome.PATCHES,
+    *peers.PATCHES,
 ]
 
 GROUP_ORDER = [GROUP_OUTPUT, GROUP_MODELS, GROUP_CHROME]
