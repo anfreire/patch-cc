@@ -150,6 +150,7 @@ which is why the identity column is the hash (of the whole file,
 | `2.1.331` | 399 MB | `4c00839cf46beb2b38ec310105f2d538f7f9321fe46c636299b74bcab94626b1` |
 | `2.1.332` | 402 MB | `a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026` |
 | `2.1.333` | 414 MB | `d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b` |
+| `2.1.334` | 417 MB | `38f89b5acce0c658cd0145adb53b27bcd26fa046f068d858f2df98c9f0467b05` |
 
 This set starts at the 2.1.246 stream-store migration and covers the 2.1.247
 selector reads it was read back through, the 2.1.257 compiled transcript
