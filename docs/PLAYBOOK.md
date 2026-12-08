@@ -201,6 +201,9 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   sanitizer on `writeFileSync` and `fs.promises.writeFile` strips them on builds
   that save that way; `2.1.339` saves from an async read of the real file, which
   the overlay never touches (watched: disk stays clean after a native save).
+  A file on disk that does not parse to a JSON object is served as it is, with
+  nothing injected: hiding the parse error made `2.1.339` save its in-memory
+  settings over the file, which a pristine build refuses to do.
 - **Capabilities, context window & stateless history:**
   Prepends specs to `CLAUDE_CODE_MODEL_CAPABILITIES`, dynamically manages
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (never overriding a user-exported value), and

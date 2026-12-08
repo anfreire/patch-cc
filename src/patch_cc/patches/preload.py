@@ -348,7 +348,13 @@ def _settings_block(config: RuntimeConfig) -> str:
   }}
 
   function _buildSettingsBuf() {{
-    const base = _readDiskSettings() || {{}};
+    let raw = null;
+    try {{ raw = _origReadFileSync(_settingsPath); }} catch {{}}
+    let base = {{}};
+    if (raw !== null) {{
+      try {{ base = JSON.parse(raw.toString("utf8")); }} catch {{ return raw; }}
+      if (!base || typeof base !== "object" || Array.isArray(base)) return raw;
+    }}
     const merged = {{ ...base }};
     if (_defaultShowThinking && merged.showThinkingSummaries === undefined) {{
       merged.showThinkingSummaries = true;
