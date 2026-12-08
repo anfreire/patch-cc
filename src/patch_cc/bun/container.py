@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import os
+import shutil
+import signal
 import struct
+import subprocess
 from dataclasses import dataclass
 
-from .. import js
 from . import blob as blobmod
 from . import elf, macho
 from .errors import BunError
+
+#: Env sentinel checked by ``/$bunfs/root/__patch_cc.js`` on startup so
+#: :func:`boot_verify` can prove preload execution even when ``version-marker``
+#: is off.
+BOOT_CHECK_ENV = "PATCH_CC_BOOT_CHECK"
+BOOT_CHECK_SENTINEL = "__PATCH_CC_PRELOAD_OK__"
 
 ELF_MAGIC = b"\x7fELF"
 MACHO_MAGICS = {
@@ -41,26 +49,20 @@ def detect(path: str) -> str:
 
 @dataclass(slots=True)
 class Bundle:
-    """The JS bundle plus everything needed to put it back.
-
-    ``source`` is every JavaScript module the container declares, spanned as one
-    :class:`patch_cc.js.Source` -- the bytes the blob carries plus their parse,
-    held together so a bundle is read once however many surfaces ask it a
-    question. The parse is lazy per module, so a surface that only scans for a
-    literal never buys grammar, and the many-module surface is the one-module
-    surface with more than one module (:meth:`patch_cc.bun.blob.Blob.js_modules`).
-
-    There is no decoding here. The layers below work in ``bytes``
-    (``blob.js_modules``, ``blob.rewrite``), tree-sitter indexes ``bytes``, and a
-    ``str`` in the middle would buy nothing but a second unit of offset for a
-    splice to be wrong in.
-    """
+    """The parsed Bun blob plus container metadata needed to put it back."""
 
     path: str
     kind: str
-    source: js.Source
     blob: blobmod.Blob
     binary_size: int
+
+    @property
+    def is_aot(self) -> bool:
+        return self.blob.is_aot
+
+    @property
+    def preload(self) -> bytes | None:
+        return self.blob.preload_source()
 
 
 def read(path: str) -> Bundle:
@@ -73,34 +75,28 @@ def read(path: str) -> Bundle:
         section = macho.read_section(path)
 
     parsed = blobmod.parse(blobmod.unwrap_section(section))
-    modules = [
-        (m.index, parsed.payload(m.name), parsed.payload(m.contents))
-        for m in parsed.js_modules()
-    ]
     return Bundle(
         path=path,
         kind=kind,
-        source=js.Source.over(modules, parsed.entry_point_id),
         blob=parsed,
         binary_size=os.path.getsize(path),
     )
 
 
-def write(bundle: Bundle, patched: js.Source, out_path: str) -> None:
-    """Write the patched modules into a copy of the binary at ``out_path``.
+def write(
+    bundle: Bundle,
+    preload_source: bytes,
+    out_path: str,
+    *,
+    boot_check: bool = True,
+) -> None:
+    """Embed ``preload_source`` into a copy of ``bundle`` at ``out_path``.
 
-    Only the modules whose bytes actually changed are written -- appended after
-    the arena, their stale bytecode unlinked -- and every other byte of the blob
-    stays where it was (:func:`patch_cc.bun.blob.rewrite`). The image is staged
-    to a temp file and verified, re-extracted and compared against both what we
-    meant to write and the pristine blob, *before* it is moved into place, so a
-    rewrite bug fails without ever touching the live binary.
+    Staged to a temp file, re-extracted, verified byte-exact against the
+    pristine blob, and (when ``boot_check`` is true) boot-tested with
+    ``--version`` before replacing ``out_path``.
     """
-    import shutil
-
-    contents = patched.contents()
-    changed = blobmod.changed_modules(bundle.blob, contents)
-    section = blobmod.wrap_section(blobmod.rewrite(bundle.blob, changed))
+    section = blobmod.wrap_section(blobmod.append_preload(bundle.blob, preload_source))
     tmp = f"{out_path}.patch-cc.tmp"
 
     try:
@@ -115,7 +111,9 @@ def write(bundle: Bundle, patched: js.Source, out_path: str) -> None:
             shutil.copy2(bundle.path, tmp)
             macho.write_section(tmp, section)
 
-        verify(tmp, contents, pristine=bundle.blob, edited=set(changed))
+        verify(tmp, preload_source, pristine=bundle.blob)
+        if boot_check:
+            boot_verify(tmp)
         os.replace(tmp, out_path)
     except BaseException:
         if os.path.exists(tmp):
@@ -126,68 +124,98 @@ def write(bundle: Bundle, patched: js.Source, out_path: str) -> None:
         raise
 
 
-def verify(
-    path: str, expected: dict[int, bytes], *, pristine: blobmod.Blob, edited: set[int]
-) -> None:
-    """Re-extract from a written binary and assert it is the pristine blob plus
-    exactly the intended edits.
+def boot_verify(path: str, *, timeout: float = 60.0) -> str:
+    """Execute ``<path> --version`` and assert the binary boots and runs our preload."""
+    env = {**os.environ, BOOT_CHECK_ENV: "1"}
+    try:
+        proc = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ContainerError(
+            f"staged binary hung: --version did not return in {timeout:.0f}s"
+        ) from exc
+    except OSError as exc:
+        raise ContainerError(f"staged binary could not be executed: {exc}") from exc
+    if proc.returncode != 0:
+        reason = f"exit {proc.returncode}"
+        if proc.returncode < 0:
+            try:
+                reason = f"signal {signal.Signals(-proc.returncode).name}"
+            except ValueError:
+                reason = f"signal {-proc.returncode}"
+        noise = (proc.stderr or proc.stdout).strip().splitlines()
+        cause = next(
+            (line for line in noise if "panic" in line),
+            noise[-1] if noise else "",
+        )
+        detail = f": {cause.strip()}" if cause else ""
+        raise ContainerError(f"staged binary died on --version ({reason}){detail}")
+    if BOOT_CHECK_SENTINEL not in proc.stderr:
+        raise ContainerError(
+            "staged binary ran --version but the embedded preload did not execute"
+        )
+    return proc.stdout
 
-    ``expected`` is every module's intended bytes by blob index, ``pristine`` the
-    blob the write started from, ``edited`` the modules whose text changed. The
-    written blob is held to the pristine one byte for byte -- the whole arena in
-    place, the table and the tail one shift along -- except where the edit lives:
-    an edited module's ``contents`` pair naming its text in the bytes appended
-    after the arena, its ``bytecode`` pair naming nothing (a stale copy would run
-    instead of the edit), its hash word zeroed, and the offsets struct following
-    the bytes it names. Nothing here is enumerated: a record chain this code has
-    never parsed is covered by the same comparison as the one it has, which is
-    what makes the check hold on a Bun release that adds one. 2.1.246 is why the
-    check exists -- every module compared equal while the written binary was
-    dead, because what the rewrite had lost lived in bytes no module owned.
+
+def verify(path: str, expected_preload: bytes, *, pristine: blobmod.Blob) -> None:
+    """Re-extract from a written binary and assert it is the pristine blob plus
+    the exact embedded preload module (and, on AOT, the 2 preload-unlock bytes).
     """
     try:
         written = read(path)
     except Exception as exc:
         raise ContainerError(f"patched binary could not be re-read: {exc}") from exc
-    got = written.source.contents()
-    for index, want in expected.items():
-        if got.get(index) != want:
-            raise ContainerError(
-                "patched binary did not round-trip: extracted module "
-                f"{index} differs from what we wrote"
-            )
 
     out = written.blob
-    if out.data[: pristine.table_off] != pristine.data[: pristine.table_off]:
+    if out.preload_source() != expected_preload:
+        raise ContainerError(
+            "patched binary did not round-trip: embedded preload differs from what we wrote"
+        )
+
+    expected_arena = bytearray(pristine.data[: pristine.table_off])
+    aot_off = pristine.aot_offset()
+    if aot_off is not None:
+        expected_arena[aot_off + blobmod.AOT_OFF_NO_COMPILE_FUNCTION_SOURCE] = 0
+        expected_arena[aot_off + blobmod.AOT_OFF_COMPILE_INSPECTOR] = 1
+    if out.data[: pristine.table_off] != bytes(expected_arena):
         raise ContainerError("patched binary moved or changed a pristine arena byte")
 
-    table = bytearray(pristine.data[pristine.table_off : pristine.table_end])
-    for index in edited:
-        contents = out.modules[index].contents
-        if contents[0] < pristine.table_off:
-            raise ContainerError(
-                f"edited module {index}'s text is not in the bytes appended "
-                "after the arena"
-            )
-        struct.pack_into(
-            "<II", table, index * blobmod.RECORD + blobmod.CONTENTS, *contents
-        )
-        struct.pack_into("<II", table, index * blobmod.RECORD + blobmod.BYTECODE, 0, 0)
-    if out.data[out.table_off : out.table_end] != bytes(table):
+    if len(out.modules) != len(pristine.modules) + 1:
         raise ContainerError(
-            "patched binary's module table changed beyond the edited modules' "
-            "contents and bytecode pointers"
+            f"patched binary has {len(out.modules)} modules; expected "
+            f"{len(pristine.modules) + 1}"
         )
+    if (
+        out.data[out.table_off : out.table_off + pristine.table_len]
+        != pristine.data[pristine.table_off : pristine.table_end]
+    ):
+        raise ContainerError("patched binary altered an existing module table record")
 
-    tail = bytearray(pristine.data[pristine.table_end : pristine.offsets_at])
-    if pristine.hashes_at is not None:
-        for index in edited:
-            at = pristine.hashes_at - pristine.table_end + index * 4
-            struct.pack_into("<I", tail, at, 0)
-    if out.data[out.table_end : out.offsets_at] != bytes(tail):
+    added = out.modules[-1]
+    if added.name[0] < pristine.table_off or added.contents[0] < pristine.table_off:
         raise ContainerError(
-            "patched binary's tail -- the record chain and compileExecArgv -- "
-            "changed beyond the edited modules' hash words"
+            "embedded preload module is not placed in the bytes appended after the arena"
+        )
+    if added.bytecode != (0, 0):
+        raise ContainerError("embedded preload module unexpectedly carries bytecode")
+
+    pristine_tail = pristine.data[pristine.table_end : pristine.offsets_at]
+    if pristine.hashes_at is not None:
+        hash_end = 4 * len(pristine.modules)
+        expected_tail = (
+            pristine_tail[:hash_end] + struct.pack("<I", 0) + pristine_tail[hash_end:]
+        )
+    else:
+        expected_tail = pristine_tail
+    if out.data[out.table_end : out.offsets_at] != expected_tail:
+        raise ContainerError(
+            "patched binary's tail changed beyond the appended preload's hash word"
         )
 
     if out.flags != pristine.flags & ~blobmod.FLAG_SOURCE_TEXT_CONTIGUOUS:
@@ -197,5 +225,6 @@ def verify(
         )
     if out.entry_point_id != pristine.entry_point_id:
         raise ContainerError("patched binary names a different entry module")
-    if out.payload(out.argv_ptr) != pristine.payload(pristine.argv_ptr):
+    want_argv = blobmod.expected_argv(pristine.payload(pristine.argv_ptr))
+    if out.payload(out.argv_ptr) != want_argv:
         raise ContainerError("patched binary's compileExecArgv did not round-trip")

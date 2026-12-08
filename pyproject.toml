@@ -35,8 +35,8 @@ dependencies = [
     "rich>=13.7",
     "blessed>=1.47.0",
     "lief>=0.15; sys_platform == 'darwin'",
-    # How the bundle is located in and checked before writing
-    # (src/patch_cc/js.py). No Node or Bun runtime is involved: the grammar is a
+    # How the generated preload is syntax-checked before writing
+    # (src/patch_cc/syntax.py). No Node or Bun runtime is involved: the grammar is a
     # C library, shipped by `tree-sitter-javascript` as one abi3 wheel per
     # platform. `tree-sitter` itself is not abi3 -- it builds a wheel per
     # CPython version -- so an interpreter it has not published for compiles the

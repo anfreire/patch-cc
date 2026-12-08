@@ -2,7 +2,7 @@
 
 How we build here. What the project *is* and how to use it live in the
 [README](../README.md); this file is the *how*, not the *what*. Read it before
-touching a matcher or the container layer.
+touching the preload runtime or the container layer.
 
 ## Mindset
 
@@ -28,6 +28,13 @@ shape that already absorbs every case, found rather than bolted on.
   always exists for `restore`. A bug should leave a working `claude`, never a
   brick.
 
+- **Never pollute `~/.claude/`.** Runtime overlays (`settings.json` custom
+  models, aliases, effort caps, default thinking summaries) stay in memory —
+  sync-read virtual FDs with a write sanitizer guard, never persisted onto the
+  user's config file. Any files patch-cc owns (backups, API key, the embedded
+  `ui.render` plugin) live exclusively under `$XDG_DATA_HOME/patch-cc` (or
+  `~/.local/share/patch-cc`) and `$XDG_CACHE_HOME/patch-cc`.
+
 - **One input, and the menu is its editor.** `apply` bakes the saved selection
   — the file the menu writes — and nothing else: no flag, no environment, no
   guess. The menu and `apply` read it through the same `cache.seed`, so what
@@ -39,59 +46,42 @@ shape that already absorbs every case, found rather than bolted on.
   suggests ids in the menu. A key never enters the binary, the manifest or the
   selection.
 
-- **Find by the name upstream wrote; edit the grammar node.** The authored
-  names — string literals, `case` labels, property names — and the shape of the
-  tree are what a build keeps. Never describe the syntax between them, and never
-  anchor on a minified local: that is the half a minifier regenerates. A new
-  upstream *shape* is met by a weaker claim both shapes satisfy, never by a
-  branch on which one a build ships; a new *spelling* of one shape should
-  already cost nothing. Full rules and the repair loop:
-  [PLAYBOOK.md](PLAYBOOK.md).
+- **Ride official and protocol surfaces, not minified internals.** Claude Code
+  compiles its bundle to native AOT code (`BUNAOT01`), so minified JS internals
+  are not a durable patching surface. Prefer official surfaces in order:
+  1. Claude's own plugin hooks (`ui.render`) and config/env contracts
+     (`settings.json`, `CLAUDE_CODE_MODEL_CAPABILITIES`,
+     `CLAUDE_CODE_MAX_CONTEXT_TOKENS`).
+  2. Wire protocol boundaries (`globalThis.fetch` on `/v1/messages` and
+     `/v1/messages/count_tokens`, Anthropic SSE frames).
+  3. Minimal, narrowly scoped stdio/console boundaries (`branding`,
+     `version-marker`).
 
-- **Report absent apart from broken.** A matcher that finds nothing may be a
-  shape this build simply lacks — most patches carry several — not a regression.
-  Keep "gone", "already applied", and "not on this build" as distinct signals;
-  never collapse them into one number. Which one a sub-step's silence means is
-  not guesswork: declare it (`Outcome.declare`) so a green tick cannot cover a dead
-  feature. A step nobody declared is a step that cannot report its own death:
-  make a name badge's boldness conditional upstream and an undeclared badge
-  step is a green run, an unchanged banner, and a manifest asserting the new
-  name. And a step answers for its own identity alone, never for a name another
-  step discovered: one shape that moves (2.1.257 compiled the transcript
-  renderer's memos into cache slots) would otherwise read as every step that
-  leaned on it *finding nothing*, and the report would point away from the one
-  thing that moved. See [PLAYBOOK.md](PLAYBOOK.md).
+  When a feature cannot be done gracefully on those surfaces without brittle
+  hacks or UX regressions, drop it rather than shipping a clumsy approximation.
 
-- **Ride what upstream ships working.** When the binary already does for one
-  kind of thing what a patch wants for another — live tool uses, for live
-  thinking — put the patch's data on that path instead of building a twin of
-  it. Every step of a parallel implementation is a claim only the patch needs,
-  and upstream owes it nothing; the path upstream ships is one it cannot break
-  without paying for it. `live-thinking` is three insertions on the tool-use
-  list, where a render path of its own would owe a claim per React idiom
-  upstream respells ([PLAYBOOK.md](PLAYBOOK.md#live-thinking--streamingpy)).
+- **One cohesive preload, zero dead code.** All selected patches compose into a
+  single `/$bunfs/root/__patch_cc.js` module with one `fetch` hook, one
+  `settings.json` overlay, and one `JSON.parse` hook — never stacked wrappers,
+  and never emitting hooks for unselected patches. Every generated JS artifact
+  passes the tree-sitter syntax gate before touching disk.
 
-- **Never move a byte you did not write.** The container is the second worked
-  case of the rule above. Bun reads a payload through its pointer and ignores
-  what nothing points at; a rewrite that re-lays the arena has to re-aim every
-  pointer in the blob, including ones in records it has never seen, and Bun
-  adds such records whenever it likes — 2.1.246 (Bun 1.4.1) chained three after
-  the module table, 2.1.248 and 2.1.269 two more each — so a whitelist of the
-  known ones can never be finished. So the write appends what changed and copies
-  everything else where it was, and needs to know only what it touches
-  ([INTERNALS.md](INTERNALS.md#the-rule-never-move-a-pristine-byte)). The price
-  is a binary a few percent larger instead of smaller; a size win would be the
-  claim that bought the fragility.
+- **Never move a byte you did not write.** Bun reads payloads through offsets
+  into the `.bun` arena and (from `2.1.339`) maps AOT machine code and rodata
+  at pinned virtual addresses. Appending our preload module after the arena and
+  growing only the tail segment leaves every pristine byte, AOT section,
+  bytecode record, and unknown Bun tail record untouched in place
+  ([INTERNALS.md](INTERNALS.md#the-rule-never-move-a-pristine-byte)).
 
-- **Port faithfully.** When you change a patch, verify its output against a real
-  bundle — byte-identical where behaviour must not change. `doctor` over the
-  archived corpus is that check, and the *diff* between two sweeps is the half
-  that matters: a red build is loud on its own, but a widened locator shows up
-  only as an old build's counts quietly moving. Be able to say what every moved
-  number means. The sweep is in [PLAYBOOK.md](PLAYBOOK.md).
+- **Verify what `doctor` does — and what it does not.** `doctor` proves config
+  validation, JS syntax, container write + byte-exact verification, and that
+  Bun boots the baked binary and executes the embedded preload (`--version`).
+  It does **not** prove interactive PTY rendering, SSE streaming, `ui.render`
+  expansion, or custom-model routing. Behaviour changes always want a watched
+  live turn in an isolated environment ([PLAYBOOK.md](PLAYBOOK.md)).
 
 - **The user controls commits and releases.** Don't commit, push, or publish
   unless asked.
 
-The binary format, and why the write appends rather than compacts:
-[INTERNALS.md](INTERNALS.md).
+The binary format and AOT preload embedding: [INTERNALS.md](INTERNALS.md).
+The runtime hook surfaces and verification workflow: [PLAYBOOK.md](PLAYBOOK.md).

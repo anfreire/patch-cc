@@ -44,13 +44,17 @@ from .patches import (
     ALL_PATCHES,
     DEFAULT_BRAND,
     DEFAULT_SUFFIX,
+    INHERIT,
+    BuiltinAgent,
     Options,
     Patch,
     by_group,
+    claimed_model_names,
     derived_brand,
+    discover_agents,
+    discover_models,
+    validate_models,
 )
-from .patches.agents import INHERIT, BuiltinAgent, discover_agents, discover_models
-from .patches.custom_models import claimed_model_names, validate_models
 from .ui import (
     MARKS,
     applied_value,
@@ -62,7 +66,7 @@ from .ui import (
 )
 
 if TYPE_CHECKING:
-    from .doctor import DryRun, Status
+    from .doctor import DryRun, Smoke, Status
 
 #: Sentinel choice: leave this agent on its built-in default.
 _KEEP = "keep"
@@ -173,8 +177,8 @@ class MenuModel:
     def build(
         cls, install: locate.Installation, status: Status, pristine: Bundle
     ) -> MenuModel:
-        agents = discover_agents(pristine.source)
-        models = [INHERIT, *discover_models(pristine.source)]
+        agents = discover_agents(pristine)
+        models = [INHERIT, *discover_models(pristine)]
         model = cls(
             install=install,
             status=status,
@@ -542,9 +546,8 @@ class CheckModal:
     """A checklist of models; esc goes back with what is ticked.
 
     Nothing here is a draft to cancel: ticks, fetched rows and the edits made
-    one level down all stay, the way a pick in the agents list stays. One rule
-    for every list in the menu -- esc is back -- so an edit kept with "back"
-    cannot be lost by the next "back".
+    one level down all stay. One rule for every list in the menu -- esc is
+    back -- so an edit kept with "back" cannot be lost by the next "back".
     """
 
     def __init__(
@@ -657,7 +660,7 @@ class MenuApp:
         #: remember the selection, save the key. Shown on the report, never in
         #: its place: the patch succeeded, and the report is the proof.
         self.report_note = ""
-        self.doctor_result: DryRun | None = None
+        self.doctor_result: tuple[DryRun, Smoke | None] | None = None
         self.busy_message = ""
         self.flash = ""
         self.exit_code = 0
@@ -865,12 +868,6 @@ class MenuApp:
         current = self.model.shown().get(agent.name, _KEEP)
 
         def label(value: str, _selected: bool) -> Text:
-            """The handle you pick, then a dim parenthetical explaining it.
-
-            Every row is that one shape -- what `keep` would leave in place, what
-            `inherit` resolves to, where a custom model came from -- so the branches
-            below only choose the words, never how they are drawn.
-            """
             head, note = value, ""
             if value == _KEEP:
                 head, note = "keep default", agent.default
@@ -891,9 +888,6 @@ class MenuApp:
             else:
                 self.model.pins[agent.name] = choice
             self.model.patch_rows["subagent-models"].on = bool(self.model.pins)
-            # A custom model only resolves once custom-models registers it, so the
-            # pin selects that row too -- here, where the tick visibly moves,
-            # rather than at save time behind a row still drawn as off.
             if choice in custom_set:
                 self.model.patch_rows["custom-models"].on = True
 
@@ -1093,7 +1087,7 @@ class MenuApp:
         if any(item is not pick and item.model.id == model.id for item in picker.items):
             raise ValueError(f"Model {model.id!r} is already in the list")
         others = [item.model for item in picker.items if item.on and item is not pick]
-        validate_models(self.model.pristine.source, [*others, model])
+        validate_models(self.model.pristine, [*others, model])
 
     def _custom_add(self, picker: CheckModal) -> None:
         """``a``: ask for the id, add the model, then open it like any other.
@@ -1123,7 +1117,7 @@ class MenuApp:
             modal for modal, _ in reversed(self.stack) if isinstance(modal, CheckModal)
         )
         current = picker.items[picker.cursor].model.id if picker.items else ""
-        claimed = claimed_model_names(self.model.pristine.source)
+        claimed = claimed_model_names(self.model.pristine)
         reported = {model.id: model for model in offered if model.id not in claimed}
         for pick in picker.items:
             if pick.model.id in reported:
@@ -1414,15 +1408,15 @@ class MenuApp:
     # ---------------------------------------------------- actions
 
     def _start_apply(self) -> None:
-        # A row that is on with nothing chosen is dropped by `Selection.active`,
-        # like subagent-models. What cannot be dropped is a chosen set with no
-        # endpoint, or a saved id that this (newer) binary now claims for itself
-        # -- the patch would refuse either, so it is said here, in the submenu
-        # that fixes it, rather than as a broken patch on the report.
+        # A row that is on with nothing chosen is dropped by `Selection.active`.
+        # What cannot be dropped is a chosen set with no endpoint, or a saved id
+        # that this (newer) binary now claims for itself -- the patch would
+        # refuse either, so it is said here, in the submenu that fixes it,
+        # rather than as a broken patch on the report.
         row = self.model.patch_rows["custom-models"]
         if row.on and self.model.custom_models:
             try:
-                validate_models(self.model.pristine.source, self.model.custom_models)
+                validate_models(self.model.pristine, self.model.custom_models)
                 problem = (
                     "" if self.model.endpoint else "Custom models needs an endpoint"
                 )
@@ -1495,21 +1489,25 @@ class MenuApp:
     def _start_doctor(self) -> None:
         from . import doctor
 
-        # Matcher health needs a *clean* bundle. When the installed binary is
-        # patched and no backup exists, `pristine` is that patched bundle -- our
-        # own edits removed the anchors the matchers look for, so every one would
-        # read broken on a healthy build, under a message promising a clean one.
+        # Patch health needs a *clean* bundle so the container rewrite starts
+        # from pristine bytes rather than stacking on an already-patched binary.
         # The CLI refuses this (cli._doctor_target); so does the menu.
-        if patcher.is_patched(self.model.pristine.source):
+        if patcher.is_patched(self.model.pristine):
             self.flash = (
                 "installed binary is patched and no clean backup exists — "
-                "restore first to check matcher health"
+                "restore first to check patch health"
             )
             return
+
+        def check() -> tuple[DryRun, Smoke | None]:
+            dry = doctor.dryrun(self.model.pristine, self.model.show_hidden)
+            run = doctor.smoke(self.model.pristine, dry) if dry.defect is None else None
+            return dry, run
+
         self._start_worker(
             "doctor",
-            "Checking every patch against a clean bundle …",
-            lambda: doctor.dryrun(self.model.pristine, self.model.show_hidden),
+            "Checking every patch, baking, and booting a clean build …",
+            check,
         )
 
     def _start_restore(self) -> None:
@@ -1571,11 +1569,9 @@ class MenuApp:
                 self.model.status = status
             self.view = "report"
         elif kind == "doctor":
-            self.doctor_result = payload
-            # `clean`, not `broken`: a partially-drifted patch or a bundle that
-            # will not parse is not green, and reading `broken` alone here would
-            # exit 0 where the CLI exits 1 on the same build.
-            self.exit_code = 0 if payload.clean else 1
+            dry, run = payload
+            self.doctor_result = (dry, run)
+            self.exit_code = 0 if dry.clean and (run is None or run.ok) else 1
             self.view = "doctor"
         elif kind == "restore":
             self.exit_message = "Restored the original binary. Restart Claude Code."
@@ -1873,7 +1869,6 @@ class MenuApp:
             line = Text()
             line.append(f"  {mark} ", style=style)
             line.append(f"{patch.title:<32}")
-            line.append(f"{outcome.applied or '':>3}", style="dim")
             if value := applied_value(patch, outcome, options):
                 line.append(f"  → {value}", style="dim")
             lines.append(line)
@@ -1925,27 +1920,33 @@ class MenuApp:
 
     def _body_doctor(self, panel_width: int) -> tuple[list[Text], int | None]:
         lines: list[Text] = []
-        result = self.doctor_result
-        if result is None:
+        if self.doctor_result is None:
             return lines, None
+        result, run = self.doctor_result
         for patch, outcome in result.results:
             mark, style = MARKS[outcome.health]
             line = Text()
             line.append(f"  {mark} ", style=style)
             line.append(f"{patch.id:<22}")
-            line.append(
-                f"cand={outcome.candidates:<3} applied={outcome.applied}", style="dim"
-            )
             lines.append(line)
             lines += _findings(outcome)
         lines.append(Text(""))
-        lines.append(
-            Text(f"  agents  {', '.join(a.name for a in result.agents)}", style="dim")
+        fmt = "Bun AOT (BUNAOT01)" if result.is_aot else "Bun JS+bytecode"
+        agents = (
+            ", ".join(f"{a.name}={a.default}" for a in result.agents) or "none found"
         )
+        lines.append(Text(f"  format  {fmt}", style="dim"))
+        lines.append(Text(f"  agents  {agents}", style="dim"))
         lines.append(Text(f"  models  {', '.join(result.models)}", style="dim"))
-        # The same verdict the CLI reaches -- the parse defect, the drift note,
+        lines.append(
+            Text(
+                f"  claimed {result.claimed_models} built-in Claude ids/aliases",
+                style="dim",
+            )
+        )
+        # The same verdict the CLI reaches -- the parse defect, the smoke boot,
         # the all-clear -- drawn from the one home so the two surfaces agree.
-        summary = verdicts(result)
+        summary = verdicts(result, run)
         if summary:
             lines.append(Text(""))
             lines += [Text(f"  {text}", style=style) for style, text in summary]

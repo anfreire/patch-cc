@@ -1,12 +1,4 @@
-"""The saved selection: the one input ``apply`` bakes, and what the menu edits.
-
-The file keeps every patch's setting, on or off; :meth:`Selection.active`
-derives the patch input from it. The binary's manifest records what is
-*applied* and seeds the selection only while nothing has been saved. Both the
-menu and ``apply`` read it through :func:`seed` and write it back after a
-successful bake, so the file always describes the last bake and the two can
-never disagree about what the next one would do.
-"""
+"""The saved selection: the one input ``apply`` bakes, and what the menu edits."""
 
 from __future__ import annotations
 
@@ -18,6 +10,32 @@ from pathlib import Path
 
 from .custom_models import model_names
 from .patches import ALL_PATCHES, Options, default_ids, derived_brand, ids
+
+#: Legacy/renamed patch ids mapped transparently to their replacements so saved
+#: selections never silently lose behaviour across patch-cc upgrades.
+_MIGRATED_IDS: dict[str, tuple[str, ...]] = {
+    "expand-activity": ("tool-calls", "thinking-inline"),
+}
+
+
+def _resolve_ids(raw: list[str], known: set[str]) -> tuple[list[str], list[str]]:
+    """Map saved patch ids to current ids (applying migrations) plus any unknown ids."""
+    kept: list[str] = []
+    seen: set[str] = set()
+    dropped: list[str] = []
+    for pid in raw:
+        if pid in known:
+            if pid not in seen:
+                kept.append(pid)
+                seen.add(pid)
+        elif pid in _MIGRATED_IDS:
+            for target in _MIGRATED_IDS[pid]:
+                if target in known and target not in seen:
+                    kept.append(target)
+                    seen.add(target)
+        else:
+            dropped.append(pid)
+    return kept, dropped
 
 
 def cache_path() -> Path:
@@ -31,10 +49,7 @@ class Selection:
     patches: list[str] = field(default_factory=default_ids)
     options: Options = field(default_factory=lambda: Options(brand=derived_brand()))
     #: Patch ids the cache named that this tool no longer has, dropped from
-    #: :attr:`patches` while loading. Transient (never saved), so whoever reads
-    #: the file can say what was left out -- a replay before it applies fewer
-    #: patches than were saved, the menu as it opens -- and the next save
-    #: writes the file without them.
+    #: :attr:`patches` while loading. Transient (never saved).
     dropped_patches: list[str] = field(default_factory=list)
     show_hidden: bool = False
 
@@ -81,20 +96,13 @@ def from_manifest(manifest: dict | None) -> Selection:
     for patch in ALL_PATCHES:
         if patch.setting is not None and patch.setting.key in manifest:
             patch.setting.from_manifest(options, manifest[patch.setting.key])
-    return Selection(
-        [pid for pid in manifest.get("patches", []) if pid in ids()], options
-    )
+    raw = [pid for pid in manifest.get("patches", []) if isinstance(pid, str)]
+    kept, _ = _resolve_ids(raw, set(ids()))
+    return Selection(kept, options)
 
 
 def seed(manifest: dict | None) -> tuple[Selection, str | None]:
-    """Saved preferences first, else the installed state -- and why, when the
-    saved file was passed over.
-
-    An unreadable file is reported, not raised: the menu wants to open anyway
-    (on the binary's own state, with the sentence shown) and ``apply``, which
-    *acts* on the selection, wants to refuse. The substitution belongs to the
-    caller that wants it, so both read the same answer and decide for themselves.
-    """
+    """Saved preferences first, else the installed state -- and why if skipped."""
     saved = load()
     if saved is not None:
         return saved, None
@@ -107,13 +115,7 @@ def seed(manifest: dict | None) -> tuple[Selection, str | None]:
 
 
 def pending(baked: Selection, manifest: dict | None) -> bool:
-    """Would applying change the binary? What it would bake -- the patch input,
-    less what this build's patches skip -- against what the binary records --
-    the manifest as carried, not re-read through this tool's vocabulary. A
-    manifest may name a patch this tool has no id for, and that patch is still
-    *in* the binary; re-read through ``from_manifest`` it would be dropped, and
-    the header would say "matches" over a binary that applying would change.
-    """
+    """Would applying change the binary?"""
     from .patcher import manifest_payload
 
     would = manifest_payload(sorted(baked.patches), baked.options)
@@ -133,15 +135,11 @@ def load() -> Selection | None:
     except (OSError, json.JSONDecodeError, ValueError):
         return None
     if not isinstance(data, dict):
-        return None  # a cache that is not a JSON object holds no selection
+        return None
     known = set(ids())
     saved = data.get("patches", default_ids())
     if not isinstance(saved, list) or any(not isinstance(p, str) for p in saved):
         return None
-    # Each configurable patch reads its own value back off the cache dict, under
-    # the key it also writes (`Patch.setting`), with the shape validation the
-    # setting owns -- so the cache and the manifest cannot spell the same fact
-    # two ways.
     options = Options()
     try:
         for patch in ALL_PATCHES:
@@ -149,9 +147,10 @@ def load() -> Selection | None:
                 patch.setting.from_cache(options, data.get(patch.setting.key))
     except ValueError:
         return None
+    kept, dropped = _resolve_ids(saved, known)
     return Selection(
-        patches=[p for p in saved if p in known],
-        dropped_patches=[p for p in saved if p not in known],
+        patches=kept,
+        dropped_patches=dropped,
         options=options,
         show_hidden=data.get("show_hidden") is True,
     )

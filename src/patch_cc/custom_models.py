@@ -21,7 +21,7 @@ KEY_ENV = "PATCH_CC_API_KEY"
 EFFORT_LADDER = ("low", "medium", "high", "xhigh", "max")
 #: The two words the menu's model pickers mean something else by. Claude's own
 #: names are not listed here: the binary in hand says what those are
-#: (`patches.custom_models.claimed_model_names`), and a list would fall behind it.
+#: (`patches.claimed_model_names`), and a list would fall behind it.
 _MENU_WORDS = {"inherit", "keep"}
 _ID = re.compile(r"[a-z0-9][a-z0-9._:/-]*")
 

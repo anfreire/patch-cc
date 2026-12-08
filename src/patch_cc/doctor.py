@@ -1,17 +1,14 @@
 """Health checks over an installed binary and the patch set.
 
-Two different questions, deliberately kept apart:
+Two different questions, kept apart:
 
 * **status** -- is the *installed* binary patched right now? Answered by the
-  manifest comment every patched bundle ends with.
-* **dryrun** -- would our patches still apply to *this* bundle? Answered by
-  running every patch and reporting per-step hits, so a silently drifted
-  matcher shows up as a concrete "required step thinking-stop found nothing"
-  instead of a lump count.
-
-The dry run feeds every configurable patch a synthetic configuration built
-from the bundle's own discovered agents and models, so branding and the model
-overrides are exercised for real instead of being exempted.
+  manifest comment in the embedded preload (or entry module for v1 builds).
+* **dryrun + smoke** -- can every patch configure, discover built-in agents and
+  models, render syntactically valid preload & plugin JS, bake into this
+  build's container (with AOT header validation and byte-exact verification), and
+  boot ``--version`` with the embedded preload actually executing? A patch whose
+  plugin this build's own engine refuses comes out broken, as in a real apply.
 """
 
 from __future__ import annotations
@@ -24,25 +21,28 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from . import js
+from . import syntax
 from .bun import Bundle, container
 from .bun.errors import BunError
 from .custom_models import CustomModel
-from .patcher import build_manifest, landed_ids, read_manifest
-from .patches import Options, Outcome, Patch, listed
-from .patches.agents import (
+from .patcher import build_manifest, compose, landed_ids, read_manifest
+from .patches import (
     INHERIT,
     BuiltinAgent,
+    Options,
+    Outcome,
+    Patch,
+    RuntimeConfig,
+    claimed_model_names,
     discover_agents,
     discover_models,
-    undiscovered,
+    listed,
+    preload,
 )
 
 
 @dataclass(slots=True)
 class Status:
-    #: Parsed manifest for binaries patched by this tool; ``None`` when the
-    #: binary is pristine.
     manifest: dict | None
 
     @property
@@ -62,87 +62,36 @@ class Status:
 
 
 def status(bundle: Bundle) -> Status:
-    return Status(manifest=read_manifest(bundle.source))
+    return Status(manifest=read_manifest(bundle))
 
 
 @dataclass(slots=True)
 class DryRun:
-    #: Shaped exactly like :attr:`PatchReport.results`, so every surface renders
-    #: a dry run and a real apply with the same loop.
     results: list[tuple[Patch, Outcome]] = field(default_factory=list)
-    anchors: dict[str, dict[str, int]] = field(default_factory=dict)
-    #: What discovery found in this bundle -- the agents and model aliases the
-    #: override patch would offer.
+    is_aot: bool = False
+    claimed_models: int = 0
     agents: list[BuiltinAgent] = field(default_factory=list)
     models: list[str] = field(default_factory=list)
-    #: What discovery found and could not read (:func:`undiscovered`).
     undiscovered: list[str] = field(default_factory=list)
-    #: Where this build's *pristine* bundle stopped parsing, when it did --
-    #: which `apply` refuses to patch at all. A rewrite that produces rubble is
-    #: already reported as the patch that produced it, so this is the one
-    #: parse failure no patch can be blamed for and none would survive.
-    defect: js.Defect | None = None
-    #: The composed result of the run and the configuration that drove it --
-    #: what :func:`smoke` bakes, held so the binary it executes is the very
-    #: composition the verdicts above describe rather than a second one.
-    patched: js.Source | None = None
+    defect: syntax.Defect | None = None
+    config: RuntimeConfig | None = None
     options: Options | None = None
 
     @property
     def broken(self) -> list[Patch]:
-        """Patches that failed, by :attr:`Outcome.health` and nothing else.
-
-        A second opinion on health here is how a red cross and "all patches
-        still match" end up in the same report: judged on counts alone, a patch
-        that raised half-way is red on its own line and absent from this list.
-
-        Kept apart from :attr:`unhealthy` because only these have an anchor
-        count worth printing: a patch that found its shape and failed to rewrite
-        it has already told you the anchor is there.
-        """
         return [p for p, o in self.results if o.health == "broken"]
 
     @property
     def unhealthy(self) -> list[Patch]:
-        """Every patch not fully ``ok`` -- what the verdict answers for.
-
-        A dry run is the one place ``candidates > 0, applied == 0`` cannot mean
-        "already applied": ``doctor`` runs against a **clean** bundle (the
-        pristine backup when the install is patched), so the reading that makes
-        a missed sub-step benign is unavailable here and what is left is a
-        matcher to repair. Ending green over one is the same silence ``expect``
-        exists to break -- the per-patch line would say ``~`` while the closing
-        sentence says every patch still matches.
-
-        ``apply`` judges the same outcome differently on purpose
-        (:attr:`patch_cc.patcher.PatchReport.regressions` reads ``broken``
-        alone): there a partial patch has still landed and still ships, and
-        dropping it would cost the user a working feature over a missing
-        refinement. Two questions, one health verdict, neither re-derived.
-        """
         return [p for p, o in self.results if o.health != "ok"]
 
     @property
     def clean(self) -> bool:
-        """The one green verdict: every patch ``ok``, discovery whole, it parses.
-
-        The single home for the dry-run exit code, so no surface can disagree
-        about it. Read in two places -- :attr:`broken` alone on one, :attr:`unhealthy`
-        (partial included) and :attr:`defect` on the other -- a partially-drifted
-        or unparseable build would show green ticks and exit 0 on one surface
-        and red on the other.
-        """
-        return not self.unhealthy and self.defect is None and not self.undiscovered
+        return not self.unhealthy and not self.undiscovered and self.defect is None
 
 
 def _synthetic_options(agents: list[BuiltinAgent], models: list[str]) -> Options:
-    """Exercise every configurable patch using values derived from the bundle.
-
-    A synthetic external model exercises registration, shortcuts, context,
-    effort limits and the picker cap (it lacks `max`) and routing without a
-    network read. Subagent targets remain native aliases so their matcher
-    health can be compared independently.
-    """
+    """Exercise every configurable patch with synthetic values (no network)."""
     custom = [
         CustomModel(
             "doctor-9.9",
@@ -152,54 +101,50 @@ def _synthetic_options(agents: list[BuiltinAgent], models: list[str]) -> Options
             alias="doctor",
         )
     ]
-    overrides = {
-        agent.name: target
-        for agent in agents
-        if (target := next((m for m in models if m != agent.default), None))
-    }
+    pins: dict[str, str] = {}
+    if agents and models:
+        target = "haiku" if "haiku" in models else models[0]
+        chosen = next((a.name for a in agents if a.name == "Explore"), agents[0].name)
+        pins[chosen] = target
     return Options(
         brand="patch-cc doctor",
-        subagent_models=overrides,
+        subagent_models=pins,
         custom_models=custom,
         endpoint="http://127.0.0.1:8317",
     )
 
 
 def dryrun(bundle: Bundle, show_hidden: bool = False) -> DryRun:
-    """Run every patch against the bundle without writing anything.
+    """Compose every patch against ``bundle`` and syntax-check preload + plugin."""
+    agents = discover_agents(bundle)
+    models = discover_models(bundle)
+    undiscovered: list[str] = []
+    if not agents:
+        undiscovered.append("built-in subagents: none discovered in this build")
+    if not models:
+        undiscovered.append("subagent model aliases: none discovered in this build")
 
-    The patches are *composed*, exactly as one pass of ``apply``'s fixpoint
-    composes them, and the result is parsed. Running each patch against the
-    pristine source and discarding its output would be cheaper and answer a
-    question nobody asks: it cannot see `custom-models` registering the ids
-    that `subagent-models` then pins -- the one ordering the playbook calls
-    load-bearing -- and it cannot see the bundle at all, only counters, so a
-    patch that corrupts a string reports ``candidates=2 applied=2`` and the
-    rubble is thrown away on the next line.
-
-    Anchor counts and the parse both stay measured against the *pristine*
-    source. They answer "what did this build ship", which is a question about
-    the build, not about what our own edits left behind -- and a rewrite that
-    left rubble is already reported against the patch that made it, by the same
-    gate that stops it being applied.
-    """
-    source = bundle.source
-    result = DryRun(
-        agents=discover_agents(source),
-        models=[INHERIT, *discover_models(source)],
-        undiscovered=undiscovered(source),
-        defect=source.defect(),
+    config, options, results = compose(
+        bundle, listed(show_hidden), _synthetic_options(agents, models)
     )
-    options = _synthetic_options(result.agents, result.models)
+    result = DryRun(
+        results=results,
+        is_aot=bundle.is_aot,
+        claimed_models=len(claimed_model_names(bundle)),
+        agents=agents,
+        models=[INHERIT, *models],
+        undiscovered=undiscovered,
+    )
 
-    current = source
-    for patch in listed(show_hidden):
-        current, outcome = patch.run(current, options)
-        result.results.append((patch, outcome))
-        if patch.anchors:
-            result.anchors[patch.id] = {a: source.count(a) for a in patch.anchors}
+    try:
+        rendered = preload.render(config)
+        result.defect = syntax.check(rendered)
+    except syntax.SyntaxGateError:
+        result.defect = syntax.Defect(
+            0, "syntax_error", False, "generated preload/plugin"
+        )
 
-    result.patched = current
+    result.config = config
     result.options = options
     return result
 
@@ -214,56 +159,58 @@ class Smoke:
 
 
 def smoke(bundle: Bundle, dry: DryRun, timeout: float = 60.0) -> Smoke:
-    """Bake the dry run's composition into a real binary and run ``--version``.
+    """Bake the dry run's preload into a temp binary and execute ``--version``.
 
-    The matchers prove the patches still *find* their shapes; this proves the
-    written container still *carries* them -- rebuilt, spliced back into the
-    executable, loaded by Bun and run. Those are different checks: from 2.1.246
-    (Bun 1.4.1) the record chain and the shared bytecode string table live in
-    bytes no module owns, so a write that loses them round-trips every module
-    byte-perfect and segfaults at launch, and no per-module comparison can miss
-    loudly there. ``--version`` is the cheapest run that loads the whole graph,
-    and with ``version-marker`` landed its suffix line is our own edit's
-    output, so the check proves the patched code executes rather than merely
-    boots around it.
-
-    The bake goes through :func:`patch_cc.bun.container.write` -- the same
-    staging, verification and (on macOS) codesign as a real apply -- into a
-    temp file that is always removed.
+    Proves the container rewrite (AOT header validation & unlock, preload embed,
+    ELF/Mach-O tail growth, byte-exact verify) AND proves Bun actually loaded
+    and executed ``/$bunfs/root/__patch_cc.js`` (via both the boot-check
+    sentinel and ``version-marker``'s output).
     """
-    if dry.patched is None or dry.options is None:
+    if dry.config is None or dry.options is None:
         return Smoke(False, "nothing composed to bake")
     landed = landed_ids(dry.results)
-    patched = dry.patched.append_manifest(build_manifest(landed, dry.options))
+    try:
+        preload_bytes = preload.render(dry.config, build_manifest(landed, dry.options))
+    except syntax.SyntaxGateError as exc:
+        return Smoke(False, f"preload syntax gate refused: {exc}")
 
     try:
-        failure, stdout = _launch(
-            "baked binary", lambda tmp: container.write(bundle, patched, tmp), timeout
+        failure, stdout, stderr = _launch(
+            "baked binary",
+            lambda tmp: container.write(bundle, preload_bytes, tmp, boot_check=False),
+            timeout,
         )
     except BunError as exc:
         return Smoke(False, f"bake refused: {exc}")
     if failure is not None:
-        pristine, _ = _launch(
+        pristine, _, _ = _launch(
             "pristine binary", lambda tmp: shutil.copy(bundle.path, tmp), timeout
         )
         return Smoke(False, failure, pristine)
-    output = " · ".join(l for l in stdout.strip().splitlines() if l)
+    output = " · ".join(line for line in stdout.strip().splitlines() if line)
+    if container.BOOT_CHECK_SENTINEL not in stderr:
+        return Smoke(
+            False,
+            "baked binary ran --version but never emitted boot sentinel -- "
+            f"embedded preload did not execute: {output!r}",
+        )
     marker = dry.options.version_suffix
     if "version-marker" in landed and marker not in stdout:
         return Smoke(
             False,
             f"baked binary ran but never printed {marker!r} -- version-marker "
-            f"landed yet its edit did not execute: {output!r}",
+            f"hook did not fire: {output!r}",
         )
     return Smoke(True, f"baked binary runs: {output}")
 
 
 def _launch(
     subject: str, place: Callable[[str], object], timeout: float
-) -> tuple[str | None, str]:
-    """How ``subject`` failed ``--version`` (``None`` if it ran) and what it printed."""
+) -> tuple[str | None, str, str]:
+    """How ``subject`` failed ``--version`` (``None`` if it ran), stdout, and stderr."""
     fd, tmp = tempfile.mkstemp(prefix="patch-cc-smoke-")
     os.close(fd)
+    env = {**os.environ, container.BOOT_CHECK_ENV: "1"}
     try:
         place(tmp)
         try:
@@ -272,15 +219,13 @@ def _launch(
                 capture_output=True,
                 text=True,
                 timeout=timeout,
+                env=env,
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return f"{subject} hung: --version did not return in {timeout:.0f}s", ""
+            return f"{subject} hung: --version did not return in {timeout:.0f}s", "", ""
         except OSError as exc:
-            # A temp dir mounted noexec, ENOMEM -- the run could not even start.
-            # Still a smoke verdict, not a traceback: the question was "does it
-            # run", and the honest answer is how far it got.
-            return f"{subject} could not be executed: {exc}", ""
+            return f"{subject} could not be executed: {exc}", "", ""
         if proc.returncode != 0:
             reason = f"exit {proc.returncode}"
             if proc.returncode < 0:
@@ -289,10 +234,13 @@ def _launch(
                 except ValueError:
                     reason = f"signal {-proc.returncode}"
             noise = (proc.stderr or proc.stdout).strip().splitlines()
-            cause = next((l for l in noise if "panic" in l), noise[-1] if noise else "")
+            cause = next(
+                (line for line in noise if "panic" in line),
+                noise[-1] if noise else "",
+            )
             died = f"{subject} died on --version ({reason})"
-            return died + (f": {cause.strip()}" if cause else ""), ""
-        return None, proc.stdout
+            return died + (f": {cause.strip()}" if cause else ""), "", ""
+        return None, proc.stdout, proc.stderr
     finally:
         try:
             os.unlink(tmp)

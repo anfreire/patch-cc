@@ -1,9 +1,9 @@
 # The corpus
 
-The measured claims in [PLAYBOOK.md](PLAYBOOK.md) — "every build in the corpus",
-"the same single site on every build" —
-are statements about a set of real Claude binaries. This file is that set, so a
-claim is one command from re-verification instead of a number you have to trust.
+The compatibility claims in [PLAYBOOK.md](PLAYBOOK.md) — across both pre-AOT
+JS+bytecode builds and `BUNAOT01` AOT builds — are statements about a set of
+real Claude binaries. This file is that set, so a claim is one command from
+re-verification instead of a number you have to trust.
 
 ## What it is
 
@@ -17,13 +17,13 @@ than a release history, and its holes are invisible from inside it.
 `scripts/corpus.py` closes that: Anthropic still serves every build it published,
 so the set is completed off the artifact, like everything else here.
 
-The binaries are the artifact, not this file — `doctor` recomputes every count
-from them, so nothing here can drift from what a matcher actually does. Nor is
-this file where "pristine" is defined: every release manifest carries a
-per-platform sha256 and each `.orig` is checked against it. The table below is
-where that check is written down once per build, so its hashes are the offline
-record for builds Anthropic may one day stop serving — never a second authority
-to keep in step.
+The binaries are the artifact, not this file — `doctor` recomputes discovery,
+syntax validation, container rewrites, and `--version` boot checks directly
+from them. Nor is this file where "pristine" is defined: every release manifest
+carries a per-platform sha256 and each `.orig` is checked against it. The table
+below is where that check is written down once per build, so its hashes are the
+offline record for builds Anthropic may one day stop serving — never a second
+authority to keep in step.
 
 ## The builds
 
@@ -152,14 +152,12 @@ which is why the identity column is the hash (of the whole file,
 | `2.1.333` | 414 MB | `d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b` |
 | `2.1.334` | 417 MB | `38f89b5acce0c658cd0145adb53b27bcd26fa046f068d858f2df98c9f0467b05` |
 
-This set starts at the 2.1.246 stream-store migration and covers the 2.1.247
-selector reads it was read back through, the 2.1.257 compiled transcript
-renderer that retired live thinking's render half, the 2.1.269 Bun 1.4.3
-records that retired the container's record walker, and the 2.1.248, 2.1.304
-and 2.1.314 values moved into other chunks that names now resolve across, so
-each is re-checkable here rather than historical. The span the playbook's
-tree-move measurements were taken over (`2.1.210` → `2.1.233`) and the 2.1.242
-split are retired; `sync --since 2.1.210` brings them back.
+This set spans legacy JS+bytecode builds (including the 2.1.246 stream-store
+layout and 2.1.269 Bun 1.4.3 flag-gated tail records) through Bun AOT
+(`BUNAOT01`, `2.1.339+`), so container rewriting, agent/model discovery, preload
+embedding, and `--version` execution are re-checkable across every format
+generation. Rows above `2.1.246` are retired builds kept as an offline hash
+record; `sync --since 2.1.210` brings them back if needed.
 
 ## Keep it complete
 
@@ -200,8 +198,8 @@ patch-cc extract ~/.local/share/patch-cc/backups/2.1.319.orig > 2.1.319.js
 
 ## The sweep
 
-The whole point of the set — every patch against every build, the exit codes and
-the `diff` between two revisions ([PLAYBOOK.md](PLAYBOOK.md#repairing-a-broken-patch)):
+The whole point of the set — every patch and container rewrite checked against
+every archived build ([PLAYBOOK.md](PLAYBOOK.md#verification--maintenance-workflow)):
 
 ```bash
 sweep() { for b in ~/.local/share/patch-cc/backups/*.orig; do
@@ -210,11 +208,26 @@ done; }
 sweep
 ```
 
-`doctor` never writes to the backup it reads — it runs the matchers, parses
-their output, then bakes the composed result into a *temp* binary and executes
-`<binary> --version` (the smoke run, [PLAYBOOK.md](PLAYBOOK.md#how-resilience-is-detected)),
-removing the temp afterwards — so the sweep is safe to run against every backup
-at any time, and proves each build bakes and boots, not just that it matches.
-Each bake transiently writes a binary-sized temp file (a few hundred MB) to the
-system temp dir — RAM, where that is tmpfs — one at a time; `TMPDIR` steers it
-elsewhere.
+`doctor` never writes to the backup it reads — it runs discovery and patch
+configuration, parses the generated preload and patch plugins with
+tree-sitter, then bakes the result into a *temp* binary, verifies it byte-exact,
+executes `<binary> --version` with `PATCH_CC_BOOT_CHECK=1`, and runs the build's
+own `plugin validate` on each patch's plugin under a throwaway `HOME`, removing
+the temps afterwards — so the sweep is safe to run against every backup at any time,
+and proves each build validates, bakes, boots, and actually runs
+`/$bunfs/root/__patch_cc.js`. Each bake transiently writes a binary-sized temp
+file (a few hundred MB) to the system temp dir — RAM, where that is tmpfs — one
+at a time; `TMPDIR` steers it elsewhere.
+
+Not every build passes, and that is the sweep telling the truth: a patch whose
+plugin hooks an event the build's engine does not have is broken there, so
+`doctor` fails it and `apply` leaves it out. As swept:
+
+| Builds | Refused | Engine's reason |
+| --- | --- | --- |
+| `2.1.332`–`2.1.339` | none | |
+| `2.1.251`–`2.1.331` | `spinner-tips` | `"ui.tip" is not an event` |
+| `2.1.246`–`2.1.250` | `spinner-tips`, `max-effort` | also `"command.run" is not an event` |
+
+Everything else — the bake, the boot, and every other patch — holds on all of
+them.

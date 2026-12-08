@@ -3,9 +3,11 @@
 [![CI](https://github.com/anfreire/patch-cc/actions/workflows/ci.yml/badge.svg)](https://github.com/anfreire/patch-cc/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/patch-cc)](https://pypi.org/project/patch-cc/)
 
-An interactive patcher for the **Claude Code native binary**. Pick the tweaks
-you want — inline and live thinking, detailed tool calls, subagent model
-overrides, your own startup name, **custom models through your own
+An interactive patcher for the **Claude Code native binary** — including Bun
+AOT-compiled builds (`2.1.339+`) as well as earlier JS+bytecode builds. Pick
+the tweaks you want — live thinking streaming, expanded tool calls and thinking
+blocks, coloured diffs for new files, subagent prompts and model overrides,
+persistent max effort, your own startup name, **custom models through your own
 Anthropic-compatible endpoint** — and apply them to your installed `claude`.
 Fully reversible: a pristine backup is kept, `patch-cc restore` puts it back.
 No Node, no Bun.
@@ -28,12 +30,12 @@ uvx --no-cache patch-cc        # fullscreen menu, no install needed
   binary has to be re-signed or macOS refuses to run it.
 
 The menu is a single centered panel: move with `↑ ↓`, toggle with `space`,
-press `s` to apply. Patches that carry a setting — subagent models, custom models,
-the startup name, the `--version` marker — open a centered
-modal on `enter`, and the row then shows what you chose. Everything choosable
-is a picker: the agent names and model aliases are **discovered from your
-binary itself** (and custom models from your endpoint, with manual entry available), so the menu can never
-offer something your build would reject. Typing exists only for the genuinely
+press `s` to apply. Patches that carry a setting — subagent models, custom
+models, the startup name, the `--version` marker — open a centered modal on
+`enter`, and the row then shows what you chose. Built-in Claude model names
+and subagents are **discovered from your binary itself** (and custom models
+from your endpoint, with manual entry available), so a custom model id or alias
+can never silently shadow a Claude model. Typing exists only for the genuinely
 free-text values.
 
 The menu remembers your selection, including the settings of patches you
@@ -50,17 +52,17 @@ patch-cc                       # then just run it
 
 | Group | Patch | |
 |---|---|---|
-| Output & display | Detailed tool calls | Show full read/search calls, not collapsed summaries |
-| | Colour new files as diffs | Created files render with `+` lines and green |
+| Output & display | Detailed tool calls | Expand collapsed read/search tool calls inline — no `ctrl+o` |
+| | Colour new files as diffs | Show newly created files through Claude's native green `+` diff renderer |
 | | Fix blank thinking blocks | Opt out of the server-side experiment that can empty every thinking block |
-| | Always show thinking | Thinking blocks stay inline — no `ctrl+o` |
-| | Stream thinking live | See reasoning as it is generated, inline and in order |
-| | Show subagent prompts | Prompt blocks visible during normal use |
-| Models & effort | Persist max effort | `/effort max` saves as your default for new sessions, like the other levels |
+| | Always show thinking | Expand finished thinking blocks inline without needing `ctrl+o` |
+| | Stream thinking live | Stream reasoning live above the spinner as it is generated, without mutating SSE frames or transcripts |
+| | Show subagent prompts | Show the `Prompt:` sent to subagents outside `ctrl+o` |
+| Models & effort | Persist max effort | Remember `max` effort across new sessions while keeping in-session `/effort` switches working |
 | | Custom models | Register external models and route them to an Anthropic-compatible endpoint — see [Custom models](#custom-models) |
-| | Override subagent models | Pick the model per built-in agent (discovered from your binary) |
-| Chrome & branding | Disable spinner tips | No rotating tips on the spinner |
-| | Mark `--version` | Appends `(patched)` — or any marker you choose |
+| | Override subagent models | Pin built-in subagents (`Explore`, `Plan`, …) to any discovered or custom model |
+| Chrome & branding | Disable spinner tips | Suppress spinner tips via `ui.tip` without touching `/config` |
+| | Mark `--version` as patched | Appends `(patched)` — or any marker you choose |
 | | Custom startup name | Defaults to `<your username>'s Code` |
 
 ## Usage
@@ -75,23 +77,22 @@ uvx --no-cache patch-cc restore   # put the original back
 
 `apply` takes no flags: it bakes exactly what the menu would open on — your
 saved selection, else what the installed binary already records, else the
-default set — and says what this build cannot honour. Agents and models are
-checked against what your installed binary actually ships (a pin it does not
-offer is skipped and stays saved for a build that does), and custom model ids
-against Claude's own names. The saved selection
-is a readable file (`~/.cache/patch-cc/selection.json`, under
-`$XDG_CACHE_HOME` when set) if you ever want to script it.
+default set — and validates custom model ids and aliases against Claude's own
+built-in names on the installed binary. The saved selection is a readable file
+(`~/.cache/patch-cc/selection.json`, under `$XDG_CACHE_HOME` when set) if you
+ever want to script it.
 
 ## Custom models
 
 Register models served by your own **Anthropic Messages endpoint** beside
-Claude's: in `/model`, in the status line, and as subagent targets. The endpoint
-can be a proxy (CLIProxyAPI, OmniRoute, 9router, LiteLLM, …), a provider's
+Claude's — in `/model`, `--model`, and the status line. The endpoint can be a
+proxy (CLIProxyAPI, OmniRoute, 9router, LiteLLM, …), a provider's
 Anthropic-compatible API, or a local server such as Ollama; patch-cc runs no
 server and vouches for none of them. If you have no preference,
-[EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI) is the one patch-cc
-is tested against. Only the chosen models' requests are diverted. Claude models
-keep their endpoint, your login and every feature.
+[EasyCLIProxyAPI](https://github.com/router-for-me/EasyCLIProxyAPI) is the one
+patch-cc is tested against. Only the chosen models' requests are diverted.
+Claude models keep their endpoint, your login and every feature, and your
+`~/.claude/settings.json` on disk is never modified with injected models.
 
 In the menu, open **Custom models** (`?` there opens this section) and set
 the **Endpoint**: the base URL before `/v1/messages`, such as
@@ -108,11 +109,11 @@ what was chosen, so it replays unchanged after a Claude update.
 
 **The key.** The patched binary sends `PATCH_CC_API_KEY` when it is set, and
 otherwise the key the menu saves to `~/.local/share/patch-cc/api-key` (mode 600,
-under `$XDG_DATA_HOME` when set; the path is resolved when you apply and baked
-as-is). It goes out as both `Authorization: Bearer` and `x-api-key`, read per
-request, so a new key needs no re-apply. Your Claude login is removed from those
-requests. No key means no credential header, which is what keyless local
-servers expect. The key never enters the binary or the saved selection.
+under `$XDG_DATA_HOME` when set). It goes out as both `Authorization: Bearer`
+and `x-api-key`, read per request, so a new key needs no re-apply. Your Claude
+login is removed from those requests. No key means no credential header, which
+is what keyless local servers expect. The key never enters the binary or the
+saved selection.
 
 **What the endpoint must speak** is Anthropic's
 [gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol). Routed
@@ -128,53 +129,54 @@ or context edits; token counting may 404. Three things endpoints get wrong:
 
 HTTP is accepted on loopback only; remote endpoints need HTTPS. Effort is a
 request setting the endpoint translates; the menu offers the ladder cut at
-each top the binary can express, or **off**. A model that reports no levels
-starts off — nothing is offered that was not declared, since Claude Code
-would otherwise offer every level to a model it does not know. Levels a model
-excludes are switched off from Claude 2.1.267 on, through
-`CLAUDE_CODE_MODEL_CAPABILITIES`, and your own entries in that variable win;
-on the same builds the `/effort` and `/model` pickers stop at the declared
-top, through Claude's own per-model `maxEffortLevel` setting, and a lower cap
-in your settings still wins. Managed `availableModels` allowlists still
-apply. Bedrock, Vertex and Foundry modes are out of scope.
+each top Claude can express, or **off**. A model that reports no levels starts
+off — nothing is offered that was not declared, since Claude Code would
+otherwise offer every level to a model it does not know. Levels a model
+excludes are switched off through `CLAUDE_CODE_MODEL_CAPABILITIES` (your own
+entries in that variable win), and the `/effort` and `/model` pickers stop at
+the declared top through Claude's per-model `maxEffortLevel` setting (a lower
+cap in your own settings still wins). Managed `availableModels` allowlists
+still apply. Bedrock, Vertex and Foundry modes are out of scope.
 
 ## After a Claude update
 
 Claude auto-updates roughly daily and replaces the binary, which reverts the
-patch. Run `patch-cc apply` — it bakes your saved selection and says what the
-new build cannot honour — or open `patch-cc`, whose header reads **pending
-apply** until you do. The startup name and the `--version` marker are visible
-tells too.
+patch. Run `patch-cc apply` — it bakes your saved selection into the new build
+— or open `patch-cc`, whose header reads **pending apply** until you do. The
+startup name and the `--version` marker are visible tells too.
 
-## Why native-only, and what the write does
+## How it works
 
-Claude Code ships only as a Bun single-file executable; the npm package is a
-wrapper that downloads it. patch-cc edits the JavaScript modules embedded in the
-binary's `.bun` section — since 2.1.242 the app is code-split across more than a
-thousand of them, and patch-cc treats every one as a single surface. The write never moves a
-byte of the original: each edited module's source is appended and its stale
-precompiled bytecode is unlinked (editing a module's source invalidates its
-bytecode anyway), so a patched binary is a few percent larger than the original,
-and everything else the binary carries — Bun's own records, however its format
-grows — is exactly where it was. That is what keeps the container layer out of
-the way when Bun changes its format under Claude.
-[docs/INTERNALS.md](docs/INTERNALS.md#the-rule-never-move-a-pristine-byte) has
-the reasoning; the apply report has your numbers.
+Claude Code ships as a Bun single-file executable; starting with `2.1.339`,
+Claude compiles its JavaScript ahead-of-time into native code (`BUNAOT01`), so
+there is no embedded JavaScript source left to rewrite.
 
-See [docs/INTERNALS.md](docs/INTERNALS.md) for the container format and
-[docs/PLAYBOOK.md](docs/PLAYBOOK.md) for repairing a patch after an update.
-Changing anything here starts at [docs/CONDUCT.md](docs/CONDUCT.md) — how this
-is built, and what a patch has to prove before it ships.
+Instead of mutating Claude's minified code or unlinking precompiled bytecode,
+patch-cc embeds a single, self-contained preload module
+(`/$bunfs/root/__patch_cc.js`) into the binary's `.bun` section and appends
+`--preload` to Bun's `compileExecArgv`. Every pristine byte stays exactly
+where it was — zero AOT code or bytecode invalidated, only a few kilobytes
+added to the binary — and the same mechanism works uniformly on both Bun AOT
+builds (`2.1.339+`) and legacy JS+bytecode builds. UI, tip, streaming, and
+subagent hooks run through small official Claude Code plugins, one per patch,
+materialized under `~/.local/share/patch-cc/plugins/` (leaving `~/.claude/`
+untouched) — so a hook a given Claude build refuses costs that one patch, not
+the rest: `apply` asks the build first, leaves that patch out and says so. Before replacing your installed binary, `patch-cc` validates the
+container byte-exact and boot-tests `<staged> --version` to prove the preload
+actually loads and executes.
+
+See [docs/INTERNALS.md](docs/INTERNALS.md) for the container format and AOT
+embedding, and [docs/PLAYBOOK.md](docs/PLAYBOOK.md) for the runtime hook
+surfaces and maintenance workflow. Changing anything here starts at
+[docs/CONDUCT.md](docs/CONDUCT.md) — how this is built, and what a patch has to
+prove before it ships.
 
 ## Credits
 
-The patch set is a Python port of
-[a-connoisseur/patch-claude-code](https://github.com/a-connoisseur/patch-claude-code),
-with the subagent-model override idea from
-[aleks-apostle/claude-code-patches](https://github.com/aleks-apostle/claude-code-patches).
-Registering external models inside the bundle follows
-[clodex](https://github.com/gxjansen/clodex); the routing here is done in the
-bundle rather than with clodex's TLS interception.
+Originally inspired by
+[a-connoisseur/patch-claude-code](https://github.com/a-connoisseur/patch-claude-code)
+and [clodex](https://github.com/gxjansen/clodex), now redesigned around Bun's
+native embedded preload and Claude Code's official `ui.render` plugin surface.
 
 ## License
 

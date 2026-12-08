@@ -4,6 +4,17 @@ We deliberately do not use a generic ELF library to *write*. LIEF rebuilds the
 binary and relocates ``.bun`` so its file offset matches its virtual address
 (0x20000000), which inflates a 267 MB binary to 715 MB. Editing the bytes in
 place keeps ``.bun`` where it is and grows the file by only the delta.
+
+Handles both Bun ELF layouts:
+
+* **Classic (``<= 2.1.337``):** one ``PT_LOAD`` segment encloses the whole
+  ``.bun`` section.
+* **Bun AOT (``>= 2.1.339``):** ``.bun`` is spanned by one ``PT_BUN_AOT``
+  (``PT_LOOS + 0xfb00002``) descriptor segment plus three contiguous ``PT_LOAD``
+  segments (AOT rodata ``R``, AOT machine code ``RX``, and trailing data/assets/
+  module table ``R``). Growing ``.bun`` at its tail extends only the trailing
+  ``PT_LOAD`` and the enclosing ``PT_BUN_AOT`` segment, leaving the rodata and
+  executable AOT segments pinned at their exact original offsets and VAs.
 """
 
 from __future__ import annotations
@@ -17,6 +28,8 @@ from .errors import BunError
 SHT_NOBITS = 8
 SHF_ALLOC = 0x2
 PT_LOAD = 1
+#: Bun AOT's OS-specific program header spanning the full ``.bun`` image.
+PT_BUN_AOT = 0x6FB00002
 
 
 class ElfError(BunError):
@@ -117,23 +130,50 @@ def read_section(buf: bytes, name: str = ".bun") -> bytes:
     return buf[section.offset : section.offset + section.size]
 
 
-def _containing_load(elf: Elf, section: Section) -> Segment | None:
+def _tail_segments(elf: Elf, section: Section) -> list[Segment]:
+    """The segment(s) that own ``section``'s tail and must grow with it.
+
+    Always requires the single ``PT_LOAD`` covering ``section``'s end (either
+    the classic enclosing ``PT_LOAD`` or Bun AOT's final tail ``PT_LOAD``), plus
+    an optional enclosing ``PT_BUN_AOT`` descriptor segment.
+    """
     file_end = section.offset + section.size
     virt_end = section.addr + section.size
-    for seg in elf.segments:
-        if seg.type != PT_LOAD:
-            continue
-        if (
+
+    loads = [
+        seg
+        for seg in elf.segments
+        if seg.type == PT_LOAD
+        and seg.filesz > 0
+        and seg.offset < file_end <= seg.offset + seg.filesz
+        and seg.vaddr < virt_end <= seg.vaddr + seg.memsz
+        and (
             seg.offset <= section.offset
+            or (
+                section.offset <= seg.offset < file_end
+                and section.addr <= seg.vaddr < virt_end
+            )
+        )
+    ]
+    if len(loads) != 1:
+        return []
+
+    grown = [loads[0]]
+    for seg in elf.segments:
+        if (
+            seg.type == PT_BUN_AOT
+            and seg.offset == section.offset
             and file_end <= seg.offset + seg.filesz
-            and seg.vaddr <= section.addr
+            and seg.vaddr == section.addr
             and virt_end <= seg.vaddr + seg.memsz
         ):
-            return seg
-    return None
+            grown.append(seg)
+    return grown
 
 
-def _check_growth_is_safe(elf: Elf, bun: Section, shifted: list[Section]) -> None:
+def _check_growth_is_safe(
+    elf: Elf, bun: Section, shifted: list[Section], grown: list[Segment]
+) -> None:
     """Refuse anything that could change runtime mapping semantics."""
     end = bun.offset + bun.size
 
@@ -146,13 +186,6 @@ def _check_growth_is_safe(elf: Elf, bun: Section, shifted: list[Section]) -> Non
         names = ", ".join(s.name or f"<{s.index}>" for s in overlapping)
         raise ElfError(f".bun overlaps later section payloads: {names}")
 
-    # Allocated sections that follow `.bun` -- by file offset (they are in
-    # `shifted` and would be moved) or, for `SHT_NOBITS`, by virtual address.
-    # A `.bss`-shaped section carries no file bytes, so it never enters
-    # `shifted` and slipped past this check entirely -- yet it lives in the tail
-    # of the containing `PT_LOAD`'s `memsz`, which the resize changes, so its
-    # virtual range would be moved or overlapped. Same promise for both: we do
-    # not move an allocated section, and INTERNALS says so.
     virt_end = bun.addr + bun.size
     alloc = [s for s in shifted if s.is_alloc]
     alloc += [
@@ -175,11 +208,11 @@ def _check_growth_is_safe(elf: Elf, bun: Section, shifted: list[Section]) -> Non
     if elf.phoff < end < ph_end:
         raise ElfError("cannot resize .bun from inside the program header table")
 
-    container = _containing_load(elf, bun)
+    grown_indices = {seg.index for seg in grown}
     spanning = [
         seg
         for seg in elf.segments
-        if seg.index != (container.index if container else -1)
+        if seg.index not in grown_indices
         and seg.filesz
         and seg.offset < end < seg.offset + seg.filesz
     ]
@@ -204,7 +237,7 @@ def write_section(buf: bytes, payload: bytes, name: str = ".bun") -> bytes:
 
     The section keeps its file offset. Everything after it shifts by a delta
     rounded to a multiple of the strictest alignment among the moved pieces, and
-    the containing ``PT_LOAD`` grows or shrinks to match.
+    the segment(s) owning ``.bun``'s tail grow to match.
     """
     elf = parse(buf)
     bun = elf.section(name)
@@ -218,16 +251,15 @@ def write_section(buf: bytes, payload: bytes, name: str = ".bun") -> bytes:
         if s.index != bun.index and s.has_file_payload and s.offset >= end
     ]
 
+    grown = _tail_segments(elf, bun)
     delta = len(payload) - bun.size
     if delta:
-        _check_growth_is_safe(elf, bun, shifted)
+        if not grown:
+            raise ElfError(".bun has no containing PT_LOAD segment")
+        _check_growth_is_safe(elf, bun, shifted, grown)
         step = _alignment_step(elf, end, shifted)
         # Rounded up so every moved offset stays congruent to its alignment.
         delta = -(-delta // step) * step
-
-    container = _containing_load(elf, bun)
-    if delta and container is None:
-        raise ElfError(".bun has no containing PT_LOAD segment")
 
     for seg in elf.segments:
         if (
@@ -262,12 +294,16 @@ def write_section(buf: bytes, payload: bytes, name: str = ".bun") -> bytes:
         elif delta and section.has_file_payload and section.offset >= end:
             struct.pack_into("<Q", out, base + 24, section.offset + delta)
 
+    grown_indices = {seg.index for seg in grown}
     for seg in elf.segments:
         base = new_phoff + seg.index * elf.phentsize
-        if delta and container is not None and seg.index == container.index:
-            struct.pack_into(
-                "<QQ", out, base + 32, seg.filesz + delta, seg.memsz + delta
-            )
+        if delta and seg.index in grown_indices:
+            new_filesz = seg.filesz + delta
+            if seg.offset + new_filesz > len(out):
+                raise ElfError(
+                    f"growing segment {seg.index} would run past end of file"
+                )
+            struct.pack_into("<QQ", out, base + 32, new_filesz, seg.memsz + delta)
         elif delta and seg.filesz and seg.offset >= end:
             struct.pack_into("<Q", out, base + 8, seg.offset + delta)
 
