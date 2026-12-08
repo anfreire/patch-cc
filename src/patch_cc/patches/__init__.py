@@ -93,7 +93,9 @@ def _custom_models(
     outcome.candidates = 1
     outcome.applied = 1
     if not any(m.context > 0 for m in options.custom_models):
-        outcome.note("no chosen model reports a context window; 200k default stands")
+        outcome.note(
+            "no chosen model reports a context window; Claude's unknown-model default stands"
+        )
 
 
 def _subagent_prompt(

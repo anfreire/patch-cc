@@ -103,7 +103,8 @@ name, `/model` alias, context window and effort levels. Names, windows and
 levels come from the endpoint where it reports them; a model with a default
 and a larger window offers both, and the window and effort pickers take your
 own value under `c` (`256k`, `272000`, `1m`; a comma-separated ladder). Without
-a window, Claude's 200K default stands, and nothing checks a number you type.
+a window, Claude's own default for a model it does not know stands (1M on
+`2.1.339`), and nothing checks a number you type.
 Discovery only suggests: `apply` never contacts the endpoint and bakes exactly
 what was chosen, so it replays unchanged after a Claude update.
 

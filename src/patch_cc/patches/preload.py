@@ -23,6 +23,7 @@ from .base import RuntimeConfig, js_string
 HOOKS_JSON = '{"modules":["./hooks.js"]}\n'
 HOOKS_MODULE = "hooks/hooks.js"
 HEADLESS_PLUGINS = frozenset({"subagent-models"})
+SYNCED_WINDOW_ENV = "PATCH_CC_SYNCED_CONTEXT_TOKENS"
 
 
 def _plugin_json(patch_id: str) -> str:
@@ -578,12 +579,21 @@ def _custom_env_block(config: RuntimeConfig) -> str:
   }}
 
   const _customWindows = {json.dumps(windows, separators=(",", ":"))};
-  const _userOwnedMaxCtx = process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined;
-  function _syncContextWindow(modelId) {{
+  const _userOwnedMaxCtx =
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined
+    && process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== process.env.{SYNCED_WINDOW_ENV};
+  function _setContextWindow(w) {{
     if (_userOwnedMaxCtx) return;
-    const w = _customWindows[modelId];
-    if (w > 0) process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(w);
-    else delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+    if (w > 0) {{
+      process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String(w);
+      process.env.{SYNCED_WINDOW_ENV} = String(w);
+    }} else {{
+      delete process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS;
+      delete process.env.{SYNCED_WINDOW_ENV};
+    }}
+  }}
+  function _syncContextWindow(modelId) {{
+    _setContextWindow(_customWindows[modelId] || 0);
   }}
   _onSettingsWrite.push(function(obj) {{
     if (typeof obj.model === "string") {{
@@ -623,9 +633,7 @@ def _custom_env_block(config: RuntimeConfig) -> str:
         return;
       }}
     }}
-    if ({single_window} > 0) {{
-      process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS = String({single_window});
-    }}
+    _setContextWindow({single_window});
   }})();
 """
 
@@ -932,8 +940,6 @@ def _fetch_block(config: RuntimeConfig) -> str:
             delete nextInit.compress;
             const apiPath = isCountTokens ? "/v1/messages/count_tokens" : "/v1/messages";
             targetInput = _customEndpoint + apiPath + parsedUrl.search;
-          } else {
-            _syncContextWindow(canonical);
           }
         }'''
         if has_custom

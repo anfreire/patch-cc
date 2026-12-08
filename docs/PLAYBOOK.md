@@ -205,9 +205,15 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   nothing injected: hiding the parse error made `2.1.339` save its in-memory
   settings over the file, which a pristine build refuses to do.
 - **Capabilities, context window & stateless history:**
-  Prepends specs to `CLAUDE_CODE_MODEL_CAPABILITIES`, dynamically manages
-  `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (never overriding a user-exported value), and
-  appends custom IDs to `tengu_curious_tower_stateless_models` in `JSON.parse`.
+  Prepends specs to `CLAUDE_CODE_MODEL_CAPABILITIES`, points
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at the window of the custom model last
+  selected or requested, and appends custom IDs to
+  `tengu_curious_tower_stateless_models` in `JSON.parse`. The window is one
+  process-wide value: Claude models ignore it (watched on `2.1.339`), so their
+  requests leave it alone, but two custom models with different windows running
+  at once share whichever was requested last. A user-exported value is never
+  overridden; `PATCH_CC_SYNCED_CONTEXT_TOKENS` mirrors the synced one so a
+  nested `claude` can tell an inherited value from the user's.
 - **Wire routing (`fetch` hook):**
   Intercepts `/v1/messages` and `/v1/messages/count_tokens`, rewrites aliases to
   canonical IDs, strips `context_management` and `context-management*` betas,
