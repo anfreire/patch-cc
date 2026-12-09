@@ -219,14 +219,17 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   settings over the file, which a pristine build refuses to do.
 - **Capabilities, context window & stateless history:**
   Prepends specs to `CLAUDE_CODE_MODEL_CAPABILITIES`, points
-  `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at the window of the custom model last
-  selected or requested, and appends custom IDs to
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at the window of the custom model the main
+  conversation last selected or requested, and appends custom IDs to
   `tengu_curious_tower_stateless_models` in `JSON.parse`. The window is one
-  process-wide value: Claude models ignore it (watched on `2.1.339`), so their
-  requests leave it alone, but two custom models with different windows running
-  at once share whichever was requested last. A user-exported value is never
-  overridden; `PATCH_CC_SYNCED_CONTEXT_TOKENS` mirrors the synced one so a
-  nested `claude` can tell an inherited value from the user's.
+  process-wide value, so it follows the main conversation alone: Claude models
+  ignore it (watched on `2.1.339`) and a subagent's request (it carries
+  `x-claude-code-agent-id`) leaves it be, or a subagent pinned to a larger
+  model would stretch the main conversation's window until its next request.
+  That subagent is in turn measured against the main conversation's window,
+  not its own. A user-exported value is never overridden;
+  `PATCH_CC_SYNCED_CONTEXT_TOKENS` mirrors the synced one so a nested `claude`
+  can tell an inherited value from the user's.
 - **Wire routing (`fetch` hook):**
   Intercepts `/v1/messages` and `/v1/messages/count_tokens`, rewrites aliases to
   canonical IDs, strips `context_management` and `context-management*` betas,

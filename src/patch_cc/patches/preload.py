@@ -898,11 +898,11 @@ def _fetch_block(config: RuntimeConfig) -> str:
           const canonical = _aliasLower[lower] || bodyObj.model.trim();
           if (_customIds.has(canonical)) {
             isCustom = true;
-            _syncContextWindow(canonical);
+            const h = getHeaders();
+            if (!h.has("x-claude-code-agent-id")) _syncContextWindow(canonical);
             if (decoded.gzipped) bodyDirty = true;
             if (bodyObj.model !== canonical) { bodyObj.model = canonical; bodyDirty = true; }
             if ("context_management" in bodyObj) { delete bodyObj.context_management; bodyDirty = true; }
-            const h = getHeaders();
             const beta = h.get("anthropic-beta");
             if (beta && beta.includes("context-management")) {
               const kept = beta.split(",").map((s) => s.trim()).filter((s) => s && !s.startsWith("context-management"));
