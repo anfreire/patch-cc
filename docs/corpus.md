@@ -240,6 +240,7 @@ behind a third-party endpoint:
 | `2.1.267`–`2.1.285` | only with `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` exported |
 | `2.1.259`–`2.1.266` | the same, and `on()` returns nothing there, so a module that chains on it fails to load |
 | `2.1.246`–`2.1.258` | not loaded; no variable changes it |
+| `2.1.335` | 420 MB | `bddfd8542422b9ffa26d9d21e5cad439fa825a211ec471cbe36b79ba51fbd848` |
 
 Where they do not load, the debug log says `hooks modules not loaded: rollout
 flag (tengu_plugin_hooks_modules) is off` and no patch's hooks run
