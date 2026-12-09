@@ -200,10 +200,19 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   `fstatSync`, `readSync`, `closeSync`, `readFileSync`) with virtual FDs while
   leaving `fs.promises.readFile` untouched, injecting `modelPicker.options`
   (omitting `behavesAs` so custom context windows apply only to custom models),
-  `modelOverrides` (aliases), and `modelSettings[id].maxEffortLevel`. A write
-  sanitizer on `writeFileSync` and `fs.promises.writeFile` strips them on builds
-  that save that way; `2.1.339` saves from an async read of the real file, which
-  the overlay never touches (watched: disk stays clean after a native save).
+  `modelOverrides` (aliases), and `modelSettings[id].maxEffortLevel`, over a
+  default (`showThinkingSummaries`) that any value in the file itself
+  outranks. Every traced build (`2.1.246`, `2.1.271`,
+  `2.1.300`, `2.1.337`, `2.1.339`) saves by writing
+  `settings.json.tmp.<pid>.<hex>` through `fs.promises.open` and renaming it
+  onto `settings.json` with `fs.promises.rename`, so that rename is the one
+  hook: it strips from the staged file whatever the overlay injected and the
+  file on disk does not hold itself, then tells `_onSettingsWrite` listeners
+  (`max-effort`, the context window) what changed. `2.1.246`, `2.1.271` and
+  `2.1.300` build a save from the overlaid sync read and need the strip;
+  `2.1.337` and `2.1.339` build it from an async read of the real file.
+  Watched after a native `/model` save on `2.1.246`, `2.1.300`, `2.1.337` and
+  `2.1.339`: the file holds the user's keys and the model, nothing injected.
   A file on disk that does not parse to a JSON object is served as it is, with
   nothing injected: hiding the parse error made `2.1.339` save its in-memory
   settings over the file, which a pristine build refuses to do.
@@ -328,13 +337,11 @@ trailing `//patch-cc {...}` manifest line).
   - Decompress `claude-code.d.ts-*.txt.zst` from the `.bun` blob to inspect
     updated hook signatures or component prop names.
 - **`custom-models` stops appearing in `/model` or leaks to disk:**
-  - Trace `fs` calls on `settings.json` from the preload to see if Claude
-    switched to another `fs` method. On `2.1.339` a save is
-    `fs.promises.open` of `settings.json.tmp.<pid>.<hex>` followed by
-    `fs.promises.rename` onto `settings.json`, after an async read of the real
-    file — so the sync-read overlay never reaches a save, and the preload's
-    `fs.promises.rename` hook is what tells `_onSettingsWrite` listeners
-    (`max-effort`, the custom-model context window) that settings changed.
+  - Trace `fs` calls on `settings.json` from a throwaway preload to see if
+    Claude switched to another `fs` method: a read the overlay does not wrap
+    hides the models, and a save that no longer ends in `fs.promises.rename`
+    onto `settings.json` skips both the strip and the `_onSettingsWrite`
+    listeners (`max-effort`, the custom-model context window).
 - **Live PTY + mock endpoint test:**
   Always test in an isolated `HOME` / `CLAUDE_CONFIG_DIR` / `XDG_DATA_HOME`
   temp directory (never touching real `~/.claude/` or the installed binary)

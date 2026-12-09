@@ -287,7 +287,7 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
 
 
 def _settings_block(config: RuntimeConfig) -> str:
-    """Virtual-FD ``settings.json`` overlay (sync reads only; zero disk leak)."""
+    """Virtual-FD ``settings.json`` overlay: sync reads see it, a save is stripped of it."""
     picker_rows = [
         {
             "model": m.id,
@@ -302,17 +302,18 @@ def _settings_block(config: RuntimeConfig) -> str:
         for m in config.custom_models
         if (cap := _max_effort_for(m)) is not None
     }
-    default_thinking = config.live_thinking or config.thinking_inline
+    setting_defaults: dict[str, bool] = {}
+    if config.live_thinking or config.thinking_inline:
+        setting_defaults["showThinkingSummaries"] = True
     return f"""
   // -- In-memory user settings overlay (sync reads only; never written to disk)
   const _cfgDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
   const _settingsPath = path.resolve(_cfgDir, "settings.json");
-  const _settingsDir = path.dirname(_settingsPath);
   const _pickerExtra = {json.dumps(picker_rows, separators=(",", ":"))};
   const _pickerIds = new Set(_pickerExtra.map((r) => r.model));
   const _aliasMap = {json.dumps(alias_map, separators=(",", ":"))};
   const _modelSettingsExtra = {json.dumps(model_settings, separators=(",", ":"))};
-  const _defaultShowThinking = {"true" if default_thinking else "false"};
+  const _settingDefaults = {json.dumps(setting_defaults, separators=(",", ":"))};
   const _onSettingsWrite = [];
 
   const _origStatSync = fs.statSync.bind(fs);
@@ -324,18 +325,9 @@ def _settings_block(config: RuntimeConfig) -> str:
   const _origCloseSync = fs.closeSync.bind(fs);
   const _origFstatSync = fs.fstatSync.bind(fs);
   const _origReadFileSync = fs.readFileSync.bind(fs);
-  const _origWriteFileSync = fs.writeFileSync.bind(fs);
-  const _origWriteFileP = fs.promises?.writeFile?.bind(fs.promises);
 
   function _isSettingsPath(p) {{
     return typeof p === "string" && path.resolve(p) === _settingsPath;
-  }}
-
-  function _isSettingsWriteTarget(p) {{
-    if (typeof p !== "string") return false;
-    const resolved = path.resolve(p);
-    if (resolved === _settingsPath) return true;
-    return path.dirname(resolved) === _settingsDir && path.basename(resolved).startsWith("settings.json.");
   }}
 
   function _readDiskSettings() {{
@@ -354,10 +346,7 @@ def _settings_block(config: RuntimeConfig) -> str:
       try {{ base = JSON.parse(raw.toString("utf8")); }} catch {{ return raw; }}
       if (!base || typeof base !== "object" || Array.isArray(base)) return raw;
     }}
-    const merged = {{ ...base }};
-    if (_defaultShowThinking && merged.showThinkingSummaries === undefined) {{
-      merged.showThinkingSummaries = true;
-    }}
+    const merged = {{ ..._settingDefaults, ...base }};
     if (_pickerExtra.length > 0) {{
       const existing = Array.isArray(merged.modelPicker?.options) ? merged.modelPicker.options : [];
       const seen = new Set(existing.map((o) => o && o.model));
@@ -378,14 +367,18 @@ def _settings_block(config: RuntimeConfig) -> str:
     return Buffer.from(JSON.stringify(merged), "utf8");
   }}
 
-  function _stripInjectedOnWrite(data) {{
+  function _stripInjected(data) {{
     try {{
-      const text = typeof data === "string" ? data : Buffer.isBuffer(data) ? data.toString("utf8") : null;
-      if (!text) return data;
-      const obj = JSON.parse(text);
+      const obj = JSON.parse(data.toString("utf8"));
       if (!obj || typeof obj !== "object" || Array.isArray(obj)) return data;
       const disk = _readDiskSettings() || {{}};
       let dirty = false;
+      for (const [k, v] of Object.entries(_settingDefaults)) {{
+        if (obj[k] === v && !(k in disk)) {{
+          delete obj[k];
+          dirty = true;
+        }}
+      }}
       if (_pickerIds.size > 0 && Array.isArray(obj.modelPicker?.options)) {{
         const diskIds = new Set(
           (Array.isArray(disk.modelPicker?.options) ? disk.modelPicker.options : []).map((o) => o && o.model)
@@ -443,9 +436,7 @@ def _settings_block(config: RuntimeConfig) -> str:
       for (const cb of _onSettingsWrite) {{
         try {{ cb(obj, disk); }} catch {{}}
       }}
-      if (!dirty) return data;
-      const out = JSON.stringify(obj, null, 2) + "\\n";
-      return typeof data === "string" ? out : Buffer.from(out, "utf8");
+      return dirty ? Buffer.from(JSON.stringify(obj, null, 2) + "\\n", "utf8") : data;
     }} catch {{
       return data;
     }}
@@ -534,29 +525,20 @@ def _settings_block(config: RuntimeConfig) -> str:
     }}
     return _origReadFileSync(p, opts);
   }};
-  fs.writeFileSync = function(p, data, ...rest) {{
-    if (_isSettingsWriteTarget(p)) data = _stripInjectedOnWrite(data);
-    return _origWriteFileSync(p, data, ...rest);
-  }};
-  if (_origWriteFileP) {{
-    fs.promises.writeFile = function(p, data, ...rest) {{
-      if (_isSettingsWriteTarget(p)) data = _stripInjectedOnWrite(data);
-      return _origWriteFileP(p, data, ...rest);
-    }};
-  }}
   const _origRenameP = fs.promises?.rename?.bind(fs.promises);
   if (_origRenameP) {{
     fs.promises.rename = async function(from, to, ...rest) {{
-      if (!_isSettingsPath(to)) return _origRenameP(from, to, ...rest);
-      const before = _readDiskSettings() || {{}};
-      const result = await _origRenameP(from, to, ...rest);
-      const after = _readDiskSettings();
-      if (after) {{
-        for (const cb of _onSettingsWrite) {{
-          try {{ cb(after, before); }} catch {{}}
-        }}
+      if (_isSettingsPath(to)) {{
+        try {{
+          const staged = _origReadFileSync(from);
+          const clean = _stripInjected(staged);
+          if (clean !== staged) {{
+            const fd = _origOpenSync(from, "w");
+            try {{ fs.writeSync(fd, clean); fs.fsyncSync(fd); }} finally {{ _origCloseSync(fd); }}
+          }}
+        }} catch {{}}
       }}
-      return result;
+      return _origRenameP(from, to, ...rest);
     }};
   }}
 """
@@ -659,7 +641,7 @@ def _max_effort_block(config: RuntimeConfig) -> str:
   function _writeMaxEffortState(state) {{
     try {{
       fs.mkdirSync(path.dirname(_maxEffortFile), {{ recursive: true, mode: 0o700 }});
-      _origWriteFileSync(_maxEffortFile, JSON.stringify(state) + "\\n", {{ mode: 0o600 }});
+      fs.writeFileSync(_maxEffortFile, JSON.stringify(state) + "\\n", {{ mode: 0o600 }});
     }} catch {{}}
   }}
 

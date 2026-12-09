@@ -30,10 +30,11 @@ shape that already absorbs every case, found rather than bolted on.
 
 - **Never pollute `~/.claude/`.** Runtime overlays (`settings.json` custom
   models, aliases, effort caps, default thinking summaries) stay in memory —
-  sync-read virtual FDs with a write sanitizer guard, never persisted onto the
-  user's config file. Any files patch-cc owns (backups, API key, the embedded
-  `ui.render` plugin) live exclusively under `$XDG_DATA_HOME/patch-cc` (or
-  `~/.local/share/patch-cc`) and `$XDG_CACHE_HOME/patch-cc`.
+  sync-read virtual FDs, stripped again from any save before it lands, never
+  persisted onto the user's config file. Any files patch-cc owns
+  (backups, API key, the patch plugins) live exclusively under
+  `$XDG_DATA_HOME/patch-cc` (or `~/.local/share/patch-cc`) and
+  `$XDG_CACHE_HOME/patch-cc`.
 
 - **One input, and the menu is its editor.** `apply` bakes the saved selection
   — the file the menu writes — and nothing else: no flag, no environment, no
