@@ -173,15 +173,44 @@ def discover_models(bundle: Bundle) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _resolve_pre_aot_ident(mod_data: bytes, ident: bytes, before: int) -> str | None:
-    """Resolve a module-local string constant like ``MSa="claude-code-guide"``."""
+_IMPORT_RE = re.compile(rb'import\{([^}]*)\}from"([^"]+)"')
+_EXPORT_RE = re.compile(rb"export\{([^}]*)\}")
+
+
+def _inner_name(clause: bytes, outer: bytes) -> bytes | None:
+    """The left of ``a as b`` in an import or export clause, found by its right."""
+    for entry in clause.split(b","):
+        inner, _, renamed = entry.strip().partition(b" as ")
+        if (renamed or inner) == outer:
+            return inner
+    return None
+
+
+def _string_const(
+    chunks: dict[bytes, bytes], data: bytes, ident: bytes, before: int
+) -> str | None:
+    """The string a chunk-level constant like ``MSa="claude-code-guide"`` holds.
+
+    A split bundle declares the constant in one chunk and uses it in another,
+    so an imported name is followed to the chunk that exports it.
+    """
+    for clause, source in _IMPORT_RE.findall(data):
+        exported = _inner_name(clause, ident)
+        if exported is None:
+            continue
+        target = chunks.get(source, b"")
+        for exports in _EXPORT_RE.findall(target):
+            local = _inner_name(exports, exported)
+            if local is not None:
+                return _string_const(chunks, target, local, len(target))
+        return None
     pat = re.compile(
         rb"(?:^|[,;\n{( ]|(?:var|let|const)\s+)"
         + re.escape(ident)
         + rb'="([A-Za-z0-9_-]{2,40})"'
     )
     best: str | None = None
-    for match in pat.finditer(mod_data, 0, before):
+    for match in pat.finditer(data, 0, before):
         val = match.group(1).decode("latin1")
         if val not in ("built-in", "user", "project"):
             best = val
@@ -198,10 +227,13 @@ def discover_agents(bundle: Bundle) -> list[BuiltinAgent]:
             if marker in arena
         ]
 
-    chunks = [bundle.blob.payload(mod.contents) for mod in bundle.blob.js_modules()]
+    chunks = {
+        bundle.blob.payload(mod.name): bundle.blob.payload(mod.contents)
+        for mod in bundle.blob.js_modules()
+    }
     agents: dict[str, BuiltinAgent] = {}
     at_re = re.compile(rb'agentType:(?:"([^"]+)"|([A-Za-z0-9_$]+))(?=[,}])')
-    for mod_data in chunks:
+    for mod_data in chunks.values():
         if b'source:"built-in"' not in mod_data:
             continue
         for hit in re.finditer(rb'source:"built-in"', mod_data):
@@ -223,9 +255,7 @@ def discover_agents(bundle: Bundle) -> list[BuiltinAgent]:
             if at_match.group(1) is not None:
                 name = at_match.group(1).decode("latin1")
             else:
-                resolved = _resolve_pre_aot_ident(
-                    mod_data, at_match.group(2), obj_start
-                )
+                resolved = _string_const(chunks, mod_data, at_match.group(2), obj_start)
                 if resolved is None:
                     continue
                 name = resolved

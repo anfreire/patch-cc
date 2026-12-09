@@ -246,7 +246,11 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
     enum on pre-AOT builds.
   - **Agents:** Detects built-in agents from AOT arena markers (`general-purpose`,
     `Explore`, `Plan`, `claude-code-guide`, `statusline-setup`, `web-fetch`,
-    `claude`) or `source:"built-in"` objects on pre-AOT builds.
+    `claude`) or `source:"built-in"` objects on pre-AOT builds, where an
+    `agentType` held in a constant is followed into the chunk that exports it
+    (`web-fetch`, `worker`). The AOT list is fixed markers: an agent a later
+    build adds is not offered until it is listed here, and `doctor` cannot
+    tell.
 - **How it works:**
   1. In its plugin, registers `on("agent.spawn", ...).catch(...)`. For
      core built-in agents (`provider.tier === "core"`, not `fork`, not `resume`,
