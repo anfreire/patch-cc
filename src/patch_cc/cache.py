@@ -11,30 +11,11 @@ from pathlib import Path
 from .custom_models import model_names
 from .patches import ALL_PATCHES, Options, default_ids, derived_brand, ids
 
-#: Legacy/renamed patch ids mapped transparently to their replacements so saved
-#: selections never silently lose behaviour across patch-cc upgrades.
-_MIGRATED_IDS: dict[str, tuple[str, ...]] = {
-    "expand-activity": ("tool-calls", "thinking-inline"),
-}
-
 
 def _resolve_ids(raw: list[str], known: set[str]) -> tuple[list[str], list[str]]:
-    """Map saved patch ids to current ids (applying migrations) plus any unknown ids."""
-    kept: list[str] = []
-    seen: set[str] = set()
-    dropped: list[str] = []
-    for pid in raw:
-        if pid in known:
-            if pid not in seen:
-                kept.append(pid)
-                seen.add(pid)
-        elif pid in _MIGRATED_IDS:
-            for target in _MIGRATED_IDS[pid]:
-                if target in known and target not in seen:
-                    kept.append(target)
-                    seen.add(target)
-        else:
-            dropped.append(pid)
+    """Saved patch ids this tool still has, in order and once each, plus the rest."""
+    kept = list(dict.fromkeys(pid for pid in raw if pid in known))
+    dropped = [pid for pid in raw if pid not in known]
     return kept, dropped
 
 
