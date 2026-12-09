@@ -552,8 +552,8 @@ def _custom_env_block(config: RuntimeConfig) -> str:
     return f"""
   // -- Custom-model capabilities & per-model context window
   const _capsPrefix = {js_string(caps_str)};
-  if (_capsPrefix) {{
-    const _existingCaps = process.env.CLAUDE_CODE_MODEL_CAPABILITIES;
+  const _existingCaps = process.env.CLAUDE_CODE_MODEL_CAPABILITIES || "";
+  if (!_existingCaps.startsWith(_capsPrefix)) {{
     process.env.CLAUDE_CODE_MODEL_CAPABILITIES = _existingCaps ? _capsPrefix + ";" + _existingCaps : _capsPrefix;
   }}
 
