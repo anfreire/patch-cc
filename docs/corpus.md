@@ -228,5 +228,25 @@ plugin hooks an event the build's engine does not have is broken there, so
 | `2.1.251`–`2.1.339` | none | |
 | `2.1.246`–`2.1.250` | `max-effort` | `"command.run" is not an event` |
 
-Everything else — the bake, the boot, and every other patch — holds on all of
-them.
+The bake and the boot hold on all of them. Whether a plugin the engine
+validates then runs is not something the sweep sees: hooks modules load behind
+the `tengu_plugin_hooks_modules` rollout flag, which `plugin validate` does not
+consult. Probed headless on every pristine build, GrowthBook off as it is
+behind a third-party endpoint:
+
+| Builds | Hooks modules |
+| --- | --- |
+| `2.1.286`–`2.1.339` | loaded |
+| `2.1.267`–`2.1.285` | only with `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` exported |
+| `2.1.259`–`2.1.266` | the same, and `on()` returns nothing there, so a module that chains on it fails to load |
+| `2.1.246`–`2.1.258` | not loaded; no variable changes it |
+
+Where they do not load, the debug log says `hooks modules not loaded: rollout
+flag (tengu_plugin_hooks_modules) is off` and no patch's hooks run
+(`tool-calls`, `thinking-inline`, `create-diff`, `subagent-prompt`,
+`subagent-models`, `live-thinking`, `max-effort`), while what the preload does
+alone carries on (watched on `2.1.246`: custom models and their routing, the
+settings overlay, spinner tips). patch-cc does not export the variable: the
+builds it would reach differ one from the next (watched with it set: `2.1.285`
+works, `2.1.271` pins subagents but streams no live thinking), and nothing
+here vouches for each.

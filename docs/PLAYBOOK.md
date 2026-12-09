@@ -315,8 +315,10 @@ What `doctor` covers — and what it does not:
   the engine's reason (`"command.run" is not an event`), exactly as `apply` would
   before leaving it out; the bake then covers what remains.
 - **Does not prove:** interactive PTY rendering, `turn.step` / `ui.render` /
-  `agent.spawn` runtime flows, `max-effort` persistence across sessions,
-  virtual-FD `settings.json` reads, custom-model routing, or TUI menu flows.
+  `agent.spawn` runtime flows, that the engine loads hooks modules at all
+  ([corpus.md](corpus.md#the-sweep): before `2.1.286` it does not by default),
+  `max-effort` persistence across sessions, virtual-FD `settings.json` reads,
+  custom-model routing, or TUI menu flows.
 
 ### 2. Inspecting a patched binary
 
@@ -338,6 +340,9 @@ trailing `//patch-cc {...}` manifest line).
   - `doctor` already asks the new binary's `plugin validate` about each
     patch's plugin and names the refused ones; a hook that validates but no
     longer fires is a changed prop or component, not a changed event.
+  - If none fire, run with `--debug-file` and look for `hooks modules not
+    loaded`: the engine sits behind the `tengu_plugin_hooks_modules` rollout
+    flag, which validation does not consult.
   - By hand: `claude plugin validate ~/.local/share/patch-cc/plugins/<patch-id>`.
   - Decompress `claude-code.d.ts-*.txt.zst` from the `.bun` blob to inspect
     updated hook signatures or component prop names.
