@@ -130,14 +130,27 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
      `/v1/messages` (`!isCustom`).
   2. In its plugin, subscribes to `turn.step` on the main loop
      (`e.agentId === undefined`), accumulating `chunk.kind === "thinking"` text
-     per block `index` and calling `$.ui.invalidate("ui.render")`. The first
-     chunk of any other kind hides it: a block's end arrives as an opaque
-     `engine` chunk, which is when the engine draws its own finished row, so
-     waiting for the next `text` or `tool` chunk showed both (watched on
-     `2.1.339`).
-  3. In `ui.render` on `Spinner`, renders the in-flight thought directly above
-     the spinner using `ui.Text({ dimColor: true, children: "∴ " })` and
-     `ui.Markdown({ text, dimColor: true })`.
+     per block `index`. The first chunk of any other kind hides it: a block's
+     end arrives as an opaque `engine` chunk, which is when the engine draws
+     its own finished row, so waiting for the next `text` or `tool` chunk
+     showed both (watched on `2.1.339`).
+  3. As a block starts, places a row of its own at the transcript's end
+     (`$.ui.place`) and draws the in-flight thought there, in `ui.render` on
+     `Placed`, using `ui.Text({ dimColor: true, children: "∴ " })` and
+     `ui.Markdown({ text, dimColor: true })`. That is where the finished block
+     lands, and it is above the prompts queued mid-turn, which the engine
+     draws after the transcript. A queued prompt's own row cannot carry the
+     thought: the engine clips that row to a few lines (watched on `2.1.340`).
+  4. Where no row is placed (`Placed` exists from `2.1.314`), `ui.render` on
+     `Spinner` draws the thought directly above the spinner instead, under any
+     queued prompt.
+  5. Redraws through a value of its own in `$.state`, which both hooks read as
+     they draw, so a chunk redraws those two and not every row placed for an
+     earlier thought; the plugin's `types/index.d.ts` declares the value, as
+     the engine requires from `2.1.281`. Where `$.state` refuses, it calls
+     `$.ui.invalidate("ui.render")`.
+  - The thought carries one blank line above it and none below: the spinner
+    and a queued prompt each bring their own.
   - Unlike SSE text-block mirroring, the spinner stays in `thinking` mode (not
     `responding`), thinking characters do not count toward response length, no
     SSE frame is mutated, and `.jsonl` transcripts remain untouched.
@@ -341,7 +354,7 @@ trailing `//patch-cc {...}` manifest line).
     segment layout changed beyond `PT_BUN_AOT` + 3 `PT_LOAD` segments.
   - Inspect the `BUNAOT01` header around `+0x50..+0x100` to confirm `+0x59`,
     `+0x5C`, and `+0xF8` (`WTF::StringImpl` table).
-- **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `agent.spawn`) stop firing:**
+- **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `Placed`, `agent.spawn`) stop firing:**
   - `doctor` already asks the new binary's `plugin validate` about each
     patch's plugin and names the refused ones; a hook that validates but no
     longer fires is a changed prop or component, not a changed event.

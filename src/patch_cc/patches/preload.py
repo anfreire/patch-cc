@@ -22,18 +22,36 @@ from .base import RuntimeConfig, js_string
 
 HOOKS_JSON = '{"modules":["./hooks.js"]}\n'
 HOOKS_MODULE = "hooks/hooks.js"
+STATE_CONTRACT = "types/index.d.ts"
+_PLUGIN_STATE = {"live-thinking": "{ frame: number }"}
 HEADLESS_PLUGINS = frozenset({"subagent-models"})
 SYNCED_WINDOW_ENV = "PATCH_CC_SYNCED_CONTEXT_TOKENS"
 
 
+def _plugin_name(patch_id: str) -> str:
+    return f"patch-cc-{patch_id}"
+
+
 def _plugin_json(patch_id: str) -> str:
     manifest = {
-        "name": f"patch-cc-{patch_id}",
+        "name": _plugin_name(patch_id),
         "version": "1.0.0",
         "description": f"patch-cc runtime hooks for {patch_id}",
         "author": {"name": "patch-cc"},
     }
+    if patch_id in _PLUGIN_STATE:
+        manifest["types"] = "./" + STATE_CONTRACT
     return json.dumps(manifest, separators=(",", ":")) + "\n"
+
+
+def _state_contract(patch_id: str) -> str:
+    return (
+        "declare module 'claude-code' {\n"
+        "  interface PluginState {\n"
+        f"    '{_plugin_name(patch_id)}': {_PLUGIN_STATE[patch_id]}\n"
+        "  }\n"
+        "}\n"
+    )
 
 
 def _format_window(tokens: int) -> str:
@@ -117,6 +135,11 @@ def plugin_files(config: RuntimeConfig) -> dict[str, dict[str, str]]:
             ".claude-plugin/plugin.json": _plugin_json(patch_id),
             "hooks/hooks.json": HOOKS_JSON,
             HOOKS_MODULE: "export function register(on) {\n" + hooks + "}\n",
+            **(
+                {STATE_CONTRACT: _state_contract(patch_id)}
+                if patch_id in _PLUGIN_STATE
+                else {}
+            ),
         }
         for patch_id, hooks in _plugin_hooks(config).items()
     }
@@ -209,21 +232,52 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
 
     if config.live_thinking:
         hooks["live-thinking"] = (
+            f'  const frameRef = {{ plugin: "{_plugin_name("live-thinking")}", key: "frame" }};\n'
             '  let liveThinking = "";\n'
             "  let liveBlock = -1;\n"
             "  let thinkingActive = false;\n"
+            "  let frame = 0;\n"
+            '  let rowId = "";\n'
+            "  let inTranscript = false;\n"
+            "  const preview = (ui, text) => ui.Box({\n"
+            '    flexDirection: "row",\n'
+            "    marginTop: 1,\n"
+            "    children: [\n"
+            '      ui.Text({ dimColor: true, children: "\\u2234 " }),\n'
+            "      ui.Box({\n"
+            '        flexDirection: "column",\n'
+            "        flexGrow: 1,\n"
+            "        children: [ui.Markdown({ text, dimColor: true })],\n"
+            "      }),\n"
+            "    ],\n"
+            "  });\n"
             '  on("turn.step", async function* ($, e, next) {\n'
             "    const isMain = e.agentId === undefined;\n"
+            "    const redraw = async () => {\n"
+            "      try {\n"
+            "        await $.state.set(frameRef, ++frame);\n"
+            "      } catch {\n"
+            '        try { $.ui.invalidate("ui.render"); } catch {}\n'
+            "      }\n"
+            "    };\n"
             "    try {\n"
             "      for await (const chunk of next(e)) {\n"
             '        if (isMain && (thinkingActive || chunk.kind === "thinking")) {\n'
             '          thinkingActive = chunk.kind === "thinking";\n'
             "          if (thinkingActive) {\n"
-            '            if (chunk.index !== liveBlock) liveThinking = "";\n'
+            "            if (chunk.index !== liveBlock) {\n"
+            '              liveThinking = "";\n'
+            '              rowId = "thought-" + frame;\n'
+            "              try {\n"
+            "                inTranscript = (await $.ui.place({ id: rowId })).isPlaced;\n"
+            "              } catch {\n"
+            "                inTranscript = false;\n"
+            "              }\n"
+            "            }\n"
             "            liveBlock = chunk.index;\n"
             "            liveThinking += chunk.text;\n"
             "          }\n"
-            '          try { $.ui.invalidate("ui.render"); } catch {}\n'
+            "          redraw();\n"
             "        }\n"
             "        yield chunk;\n"
             "      }\n"
@@ -232,32 +286,28 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
             "        liveBlock = -1;\n"
             "        if (thinkingActive) {\n"
             "          thinkingActive = false;\n"
-            '          try { $.ui.invalidate("ui.render"); } catch {}\n'
+            "          redraw();\n"
             "        }\n"
             "      }\n"
             "    }\n"
             "  });\n"
+            '  on("ui.render", { component: "Placed" }, async ($, e, next) => {\n'
+            f'    if (e.props.plugin !== "{_plugin_name("live-thinking")}" || e.props.id !== rowId) return next(e);\n'
+            "    try { await $.state.get(frameRef); } catch {}\n"
+            '    const text = thinkingActive ? liveThinking.trim() : "";\n'
+            "    if (!text) return next(e);\n"
+            "    return preview(await $.ui.resolve(e), text);\n"
+            "  });\n"
             '  on("ui.render", { component: "Spinner" }, async ($, e, next) => {\n'
+            "    try { await $.state.get(frameRef); } catch {}\n"
             "    const row = await next(e);\n"
-            "    if (!thinkingActive || !liveThinking) return row;\n"
-            "    const trimmed = liveThinking.trim();\n"
-            "    if (!trimmed) return row;\n"
+            '    const text = thinkingActive && !inTranscript ? liveThinking.trim() : "";\n'
+            "    if (!text) return row;\n"
             "    const ui = await $.ui.resolve(e);\n"
-            "    const preview = ui.Box({\n"
-            '      flexDirection: "row",\n'
-            "      marginBottom: 1,\n"
-            "      children: [\n"
-            '        ui.Text({ dimColor: true, children: "\\u2234 " }),\n'
-            "        ui.Box({\n"
-            '          flexDirection: "column",\n'
-            "          flexGrow: 1,\n"
-            "          children: [ui.Markdown({ text: trimmed, dimColor: true })],\n"
-            "        }),\n"
-            "      ],\n"
-            "    });\n"
+            "    const thought = preview(ui, text);\n"
             "    return row\n"
-            '      ? ui.Box({ flexDirection: "column", children: [preview, row] })\n'
-            "      : preview;\n"
+            '      ? ui.Box({ flexDirection: "column", children: [thought, row] })\n'
+            "      : thought;\n"
             "  });\n"
         )
 
