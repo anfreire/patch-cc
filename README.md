@@ -61,7 +61,7 @@ patch-cc                       # then just run it
 | Models & effort | Persist max effort | Remember `max` effort across new sessions while keeping in-session `/effort` switches working |
 | | Custom models | Register external models and route them to an Anthropic-compatible endpoint — see [Custom models](#custom-models) |
 | | Override subagent models | Pin built-in subagents (`Explore`, `Plan`, …) to any discovered or custom model |
-| Chrome & branding | Disable spinner tips | Suppress spinner tips via `ui.tip` without touching `/config` |
+| Chrome & branding | Disable spinner tips | Turn spinner tips off unless your own `spinnerTipsEnabled` says otherwise |
 | | Mark `--version` as patched | Appends `(patched)` — or any marker you choose |
 | | Custom startup name | Defaults to `<your username>'s Code` |
 

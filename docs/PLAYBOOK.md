@@ -17,8 +17,8 @@ plugins, one per patch, materialized on demand under
 `--plugin-dir` each.
 
 One plugin per patch is deliberate. The engine accepts a single hooks module per
-plugin and validates it whole: one event name a build does not know (older
-builds lack `ui.tip` and `command.run`; a future build may rename any of them)
+plugin and validates it whole: one event name a build does not know (the
+oldest builds lack `command.run`; a future build may rename any of them)
 unloads the entire module. Split per patch, that costs the one patch and every
 other patch keeps working. `apply` and `doctor` ask the build's own
 `plugin validate` first, so a patch whose plugin the build refuses is broken
@@ -44,11 +44,12 @@ The same preload container mechanism works identically on both Bun AOT
    wrapper function ensures every `/v1/messages` and `/v1/messages/count_tokens`
    call passes through our single unified hook.
 3. **Never touch `~/.claude/` on disk.**
-   Every injected setting (`showThinkingSummaries`, `modelPicker.options`,
-   `modelOverrides`, `modelSettings.maxEffortLevel`) lives exclusively in an
-   in-memory sync-read virtual-FD overlay, never persisted to disk. The two
-   on-disk runtime files (`$XDG_DATA_HOME/patch-cc/plugins/` for official hooks
-   and `$XDG_DATA_HOME/patch-cc/max-effort.json` for `max-effort`) live under
+   Every injected setting (`showThinkingSummaries`, `spinnerTipsEnabled`,
+   `modelPicker.options`, `modelOverrides`, `modelSettings.maxEffortLevel`)
+   lives exclusively in an in-memory sync-read virtual-FD overlay, never
+   persisted to disk. The two on-disk runtime files
+   (`$XDG_DATA_HOME/patch-cc/plugins/` for official hooks and
+   `$XDG_DATA_HOME/patch-cc/max-effort.json` for `max-effort`) live under
    `patch-cc`'s own XDG data directory.
 
 ### Session & CLI gating
@@ -200,9 +201,9 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   `fstatSync`, `readSync`, `closeSync`, `readFileSync`) with virtual FDs while
   leaving `fs.promises.readFile` untouched, injecting `modelPicker.options`
   (omitting `behavesAs` so custom context windows apply only to custom models),
-  `modelOverrides` (aliases), and `modelSettings[id].maxEffortLevel`, over a
-  default (`showThinkingSummaries`) that any value in the file itself
-  outranks. Every traced build (`2.1.246`, `2.1.271`,
+  `modelOverrides` (aliases), and `modelSettings[id].maxEffortLevel`, over
+  defaults (`showThinkingSummaries`, `spinnerTipsEnabled`) that any value in
+  the file itself outranks. Every traced build (`2.1.246`, `2.1.271`,
   `2.1.300`, `2.1.337`, `2.1.339`) saves by writing
   `settings.json.tmp.<pid>.<hex>` through `fs.promises.open` and renaming it
   onto `settings.json` with `fs.promises.rename`, so that rename is the one
@@ -253,9 +254,11 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
 
 ### `spinner-tips` — Disable spinner tips (`default=False`)
 
-- **How it works:** In its plugin, `on("ui.tip", () => ({ id: null }))`
-  suppresses all spinner tips (shipped, org, marketplace, served) while leaving
-  `/config`'s `spinnerTipsEnabled` setting untouched.
+- **How it works:** Defaults `spinnerTipsEnabled: false` in the virtual-FD
+  `settings.json` overlay. It is the setting `/config` itself toggles and
+  every corpus build carries it, where the `ui.tip` event exists only from
+  `2.1.332`; an explicit value in the file on disk wins. Watched on `2.1.246`,
+  `2.1.271`, `2.1.285`, `2.1.300` and `2.1.339`.
 
 ### `branding` — Custom startup name (`default=False`, configurable)
 
@@ -306,12 +309,11 @@ What `doctor` covers — and what it does not:
   (`--version` with `PATCH_CC_BOOT_CHECK=1` and `version-marker`), and that the
   build's own engine accepts each patch's plugin (`<binary> plugin validate`,
   run under a throwaway `HOME`). A refused plugin marks its patch broken with
-  the engine's reason (`"ui.tip" is not an event`), exactly as `apply` would
+  the engine's reason (`"command.run" is not an event`), exactly as `apply` would
   before leaving it out; the bake then covers what remains.
 - **Does not prove:** interactive PTY rendering, `turn.step` / `ui.render` /
-  `ui.tip` / `agent.spawn` runtime flows, `max-effort` persistence across
-  sessions, virtual-FD `settings.json` reads, custom-model routing, or TUI menu
-  flows.
+  `agent.spawn` runtime flows, `max-effort` persistence across sessions,
+  virtual-FD `settings.json` reads, custom-model routing, or TUI menu flows.
 
 ### 2. Inspecting a patched binary
 
@@ -329,7 +331,7 @@ trailing `//patch-cc {...}` manifest line).
     segment layout changed beyond `PT_BUN_AOT` + 3 `PT_LOAD` segments.
   - Inspect the `BUNAOT01` header around `+0x50..+0x100` to confirm `+0x59`,
     `+0x5C`, and `+0xF8` (`WTF::StringImpl` table).
-- **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `ui.tip`, `agent.spawn`) stop firing:**
+- **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `agent.spawn`) stop firing:**
   - `doctor` already asks the new binary's `plugin validate` about each
     patch's plugin and names the refused ones; a hook that validates but no
     longer fires is a changed prop or component, not a changed event.

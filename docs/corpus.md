@@ -225,9 +225,8 @@ plugin hooks an event the build's engine does not have is broken there, so
 
 | Builds | Refused | Engine's reason |
 | --- | --- | --- |
-| `2.1.332`–`2.1.339` | none | |
-| `2.1.251`–`2.1.331` | `spinner-tips` | `"ui.tip" is not an event` |
-| `2.1.246`–`2.1.250` | `spinner-tips`, `max-effort` | also `"command.run" is not an event` |
+| `2.1.251`–`2.1.339` | none | |
+| `2.1.246`–`2.1.250` | `max-effort` | `"command.run" is not an event` |
 
 Everything else — the bake, the boot, and every other patch — holds on all of
 them.

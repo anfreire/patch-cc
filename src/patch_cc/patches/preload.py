@@ -3,7 +3,7 @@
 All twelve visible patches (plus hidden ``peer-envelope``) compile into one
 minimal, self-contained preload module that Bun loads before Claude Code starts,
 paired with one minimal official Claude Code plugin per hook-backed patch (for
-``ui.render``, ``ui.tip``, ``turn.step``, ``command.run`` and ``agent.spawn``)
+``ui.render``, ``turn.step``, ``command.run`` and ``agent.spawn``)
 materialized under ``$XDG_DATA_HOME/patch-cc/plugins/<patch-id>/``. The engine
 refuses a hooks module whole and allows one per plugin, so a plugin per patch is
 what keeps an event one build lacks from costing every other patch. Every
@@ -261,9 +261,6 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
             "  });\n"
         )
 
-    if config.spinner_tips:
-        hooks["spinner-tips"] = '  on("ui.tip", () => ({ id: null }));\n'
-
     if config.subagent_models:
         alias_map = {k.lower(): v for k, v in aliases(config.custom_models).items()}
         resolved_pins = {
@@ -305,6 +302,8 @@ def _settings_block(config: RuntimeConfig) -> str:
     setting_defaults: dict[str, bool] = {}
     if config.live_thinking or config.thinking_inline:
         setting_defaults["showThinkingSummaries"] = True
+    if config.spinner_tips:
+        setting_defaults["spinnerTipsEnabled"] = False
     return f"""
   // -- In-memory user settings overlay (sync reads only; never written to disk)
   const _cfgDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
@@ -1069,6 +1068,7 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
     need_settings = (
         config.live_thinking
         or config.thinking_inline
+        or config.spinner_tips
         or has_custom
         or config.max_effort
     )
