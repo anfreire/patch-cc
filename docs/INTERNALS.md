@@ -94,7 +94,7 @@ existing Claude module**:
    update `offsets` (`byteCount`, `modulesPtr`, `argvPtr`).
 
 The same mechanism works identically on **both** Bun AOT (`2.1.339+`) and
-legacy JS+bytecode (`2.1.246`–`2.1.337`) builds. Because no Claude module is
+legacy JS+bytecode (`2.1.314`–`2.1.337`) builds. Because no Claude module is
 modified, zero bytecode is unlinked, zero AOT code is invalidated, and the
 patched binary grows by only a few kilobytes.
 

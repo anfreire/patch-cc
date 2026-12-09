@@ -156,11 +156,7 @@ def discover_models(bundle: Bundle) -> list[str]:
     found: list[str] = []
     for enum_match in _PRE_AOT_MODEL_ENUM_RE.finditer(joined):
         arg = enum_match.group(1).strip()
-        if arg.startswith(b"[") and arg.endswith(b"]"):
-            found.extend(
-                m.decode("latin1") for m in re.findall(rb'"([a-z0-9._-]+)"', arg)
-            )
-        elif re.fullmatch(rb"[A-Za-z0-9_$]+", arg):
+        if re.fullmatch(rb"[A-Za-z0-9_$]+", arg):
             var_match = re.search(
                 rb"(?:^|[,;\n{(])" + re.escape(arg) + rb"=\[([^\]]+)\]",
                 joined,

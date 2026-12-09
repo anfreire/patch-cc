@@ -28,7 +28,7 @@ Should one slip through, the session names it
 to a helper function or registers one event twice without a matcher.
 
 The same preload container mechanism works identically on both Bun AOT
-(`2.1.339+`) and legacy JS+bytecode (`2.1.246`–`2.1.337`) builds.
+(`2.1.339+`) and legacy JS+bytecode (`2.1.314`–`2.1.337`) builds.
 
 ### Three rules that make Bun AOT hooks work
 
@@ -147,7 +147,7 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   5. Redraws through a value of its own in `$.state`, which both hooks read as
      they draw, so a chunk redraws those two and not every row placed for an
      earlier thought; the plugin's `types/index.d.ts` declares the value, as
-     the engine requires from `2.1.281`. Where `$.state` refuses, it calls
+     the engine requires. Where `$.state` refuses, it calls
      `$.ui.invalidate("ui.render")`.
   - The thought carries one blank line above it and none below: the spinner
     and a queued prompt each bring their own.
@@ -216,18 +216,18 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   (omitting `behavesAs` so custom context windows apply only to custom models),
   `modelOverrides` (aliases), and `modelSettings[id].maxEffortLevel`, over
   defaults (`showThinkingSummaries`, `spinnerTipsEnabled`) that any value in
-  the file itself outranks. Every traced build (`2.1.246`, `2.1.271`,
-  `2.1.300`, `2.1.337`, `2.1.339`) saves by writing
+  the file itself outranks. Every traced build (`2.1.314`, `2.1.337`,
+  `2.1.339`) saves by writing
   `settings.json.tmp.<pid>.<hex>` through `fs.promises.open` and renaming it
   onto `settings.json` with `fs.promises.rename`, so that rename is the one
   hook: it strips from the staged file whatever the overlay injected and the
   file on disk does not hold itself, then tells `_onSettingsWrite` listeners
-  (`max-effort`, the context window) what changed. `2.1.246`, `2.1.271` and
-  `2.1.300` build a save from the overlaid sync read and need the strip;
-  `2.1.337` and `2.1.339` build it from an async read of the real file.
-  Watched after a native `/model` save on `2.1.246`, `2.1.300`, `2.1.337`,
-  `2.1.339` and `2.1.340`: the file holds the user's keys and the model,
-  nothing injected.
+  (`max-effort`, the context window) what changed. `2.1.314` builds a save
+  from the overlaid sync read and needs the strip: without it a native
+  `/model` save wrote every injected key into the file. `2.1.337` and
+  `2.1.339` build it from an async read of the real file. Watched after a
+  native `/model` save on `2.1.314`, `2.1.337`, `2.1.339` and `2.1.340`: the
+  file holds the user's keys and the model, nothing injected.
   A file on disk that does not parse to a JSON object is served as it is, with
   nothing injected: hiding the parse error made `2.1.339` save its in-memory
   settings over the file, which a pristine build refuses to do.
@@ -278,8 +278,8 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
 - **How it works:** Defaults `spinnerTipsEnabled: false` in the virtual-FD
   `settings.json` overlay. It is the setting `/config` itself toggles and
   every corpus build carries it, where the `ui.tip` event exists only from
-  `2.1.332`; an explicit value in the file on disk wins. Watched on `2.1.246`,
-  `2.1.271`, `2.1.285`, `2.1.300` and `2.1.339`.
+  `2.1.332`; an explicit value in the file on disk wins. Watched on `2.1.314`
+  and `2.1.339`.
 
 ### `branding` — Custom startup name (`default=False`, configurable)
 
@@ -333,8 +333,7 @@ What `doctor` covers — and what it does not:
   the engine's reason (`"command.run" is not an event`), exactly as `apply` would
   before leaving it out; the bake then covers what remains.
 - **Does not prove:** interactive PTY rendering, `turn.step` / `ui.render` /
-  `agent.spawn` runtime flows, that the engine loads hooks modules at all
-  ([corpus.md](corpus.md#the-sweep): before `2.1.286` it does not by default),
+  `agent.spawn` runtime flows, that the engine loads hooks modules at all,
   `max-effort` persistence across sessions, virtual-FD `settings.json` reads,
   custom-model routing, or TUI menu flows.
 
