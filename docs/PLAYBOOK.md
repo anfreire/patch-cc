@@ -212,8 +212,9 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   (`max-effort`, the context window) what changed. `2.1.246`, `2.1.271` and
   `2.1.300` build a save from the overlaid sync read and need the strip;
   `2.1.337` and `2.1.339` build it from an async read of the real file.
-  Watched after a native `/model` save on `2.1.246`, `2.1.300`, `2.1.337` and
-  `2.1.339`: the file holds the user's keys and the model, nothing injected.
+  Watched after a native `/model` save on `2.1.246`, `2.1.300`, `2.1.337`,
+  `2.1.339` and `2.1.340`: the file holds the user's keys and the model,
+  nothing injected.
   A file on disk that does not parse to a JSON object is served as it is, with
   nothing injected: hiding the parse error made `2.1.339` save its in-memory
   settings over the file, which a pristine build refuses to do.
