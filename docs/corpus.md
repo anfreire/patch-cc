@@ -244,6 +244,7 @@ behind a third-party endpoint:
 | `2.1.336` | 426 MB | `5d3404165dbce2799e52375361a3704151c927cdb1c7d2b42ec7847aa21f26da` |
 | `2.1.337` | 428 MB | `e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282` |
 | `2.1.339` | 295 MB | `d75a18d2410ad9e4975803acf90135def745fa25a676baf84387265e82254bfe` |
+| `2.1.340` | 297 MB | `cbb5466c580f0d0dbff671571eba215867736d43af8e7b894446fd4393aac5b4` |
 
 Where they do not load, the debug log says `hooks modules not loaded: rollout
 flag (tengu_plugin_hooks_modules) is off` and no patch's hooks run
