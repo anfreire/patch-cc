@@ -151,6 +151,11 @@ which is why the identity column is the hash (of the whole file,
 | `2.1.332` | 402 MB | `a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026` |
 | `2.1.333` | 414 MB | `d8b4eb85b7df544a72d690779048ec5eff60c1475f00cdd4f73d0c473634967b` |
 | `2.1.334` | 417 MB | `38f89b5acce0c658cd0145adb53b27bcd26fa046f068d858f2df98c9f0467b05` |
+| `2.1.335` | 420 MB | `bddfd8542422b9ffa26d9d21e5cad439fa825a211ec471cbe36b79ba51fbd848` |
+| `2.1.336` | 426 MB | `5d3404165dbce2799e52375361a3704151c927cdb1c7d2b42ec7847aa21f26da` |
+| `2.1.337` | 428 MB | `e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282` |
+| `2.1.339` | 295 MB | `d75a18d2410ad9e4975803acf90135def745fa25a676baf84387265e82254bfe` |
+| `2.1.340` | 297 MB | `cbb5466c580f0d0dbff671571eba215867736d43af8e7b894446fd4393aac5b4` |
 
 This set spans legacy JS+bytecode builds (including the 2.1.246 stream-store
 layout and 2.1.269 Bun 1.4.3 flag-gated tail records) through Bun AOT
@@ -240,11 +245,6 @@ behind a third-party endpoint:
 | `2.1.267`–`2.1.285` | only with `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` exported |
 | `2.1.259`–`2.1.266` | the same, and `on()` returns nothing there, so a module that chains on it fails to load |
 | `2.1.246`–`2.1.258` | not loaded; no variable changes it |
-| `2.1.335` | 420 MB | `bddfd8542422b9ffa26d9d21e5cad439fa825a211ec471cbe36b79ba51fbd848` |
-| `2.1.336` | 426 MB | `5d3404165dbce2799e52375361a3704151c927cdb1c7d2b42ec7847aa21f26da` |
-| `2.1.337` | 428 MB | `e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282` |
-| `2.1.339` | 295 MB | `d75a18d2410ad9e4975803acf90135def745fa25a676baf84387265e82254bfe` |
-| `2.1.340` | 297 MB | `cbb5466c580f0d0dbff671571eba215867736d43af8e7b894446fd4393aac5b4` |
 
 Where they do not load, the debug log says `hooks modules not loaded: rollout
 flag (tengu_plugin_hooks_modules) is off` and no patch's hooks run

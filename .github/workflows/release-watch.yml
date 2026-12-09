@@ -22,6 +22,8 @@ permissions:
 env:
   # The installer's release channel, as scripts/corpus.py reads it.
   CHANNEL: https://downloads.claude.ai/claude-code-releases/latest
+  # A row of the builds table in docs/corpus.md, which is not the page's only table.
+  ROW: '^\| `[0-9]+\.[0-9]+\.[0-9]+` \| [0-9]+ MB \|'
 
 jobs:
   watch:
@@ -45,7 +47,7 @@ jobs:
             echo "::warning::the release channel answered '$head', not a version"
             exit 0
           fi
-          last=$(grep -oE '^\| `[0-9]+\.[0-9]+\.[0-9]+`' docs/corpus.md | tr -d '|` ' | sort -V | tail -1)
+          last=$(grep -E "$ROW" docs/corpus.md | cut -d'`' -f2 | sort -V | tail -1)
           if [ "$(printf '%s\n' "$head" "$last" | sort -V | tail -1)" = "$last" ]; then
             echo "the channel is at $head and the table ends at $last"
             exit 0
@@ -84,7 +86,7 @@ jobs:
             fi
             size=$(awk -v bytes="$(stat -c %s "$build")" 'BEGIN { printf "%.0f", bytes / 1e6 }')
             sum=$(sha256sum "$build" | cut -d' ' -f1)
-            end=$(grep -n '^| `[0-9]' docs/corpus.md | tail -1 | cut -d: -f1)
+            end=$(grep -nE "$ROW" docs/corpus.md | tail -1 | cut -d: -f1)
             sed -i "${end}a | \`$version\` | $size MB | \`$sum\` |" docs/corpus.md
             git commit -qm "docs(corpus): add $version" docs/corpus.md
           done
