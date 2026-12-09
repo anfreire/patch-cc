@@ -129,8 +129,11 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
      `/v1/messages` (`!isCustom`).
   2. In its plugin, subscribes to `turn.step` on the main loop
      (`e.agentId === undefined`), accumulating `chunk.kind === "thinking"` text
-     and calling `$.ui.invalidate("ui.render")`, clearing on `text` / `tool` /
-     `stop` / `finally`.
+     per block `index` and calling `$.ui.invalidate("ui.render")`. The first
+     chunk of any other kind hides it: a block's end arrives as an opaque
+     `engine` chunk, which is when the engine draws its own finished row, so
+     waiting for the next `text` or `tool` chunk showed both (watched on
+     `2.1.339`).
   3. In `ui.render` on `Spinner`, renders the in-flight thought directly above
      the spinner using `ui.Text({ dimColor: true, children: "∴ " })` and
      `ui.Markdown({ text, dimColor: true })`.

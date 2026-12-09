@@ -210,32 +210,30 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
     if config.live_thinking:
         hooks["live-thinking"] = (
             '  let liveThinking = "";\n'
+            "  let liveBlock = -1;\n"
             "  let thinkingActive = false;\n"
             '  on("turn.step", async function* ($, e, next) {\n'
             "    const isMain = e.agentId === undefined;\n"
             "    try {\n"
             "      for await (const chunk of next(e)) {\n"
-            "        if (isMain) {\n"
-            '          if (chunk.kind === "thinking") {\n'
-            "            if (!thinkingActive) {\n"
-            '              liveThinking = "";\n'
-            "              thinkingActive = true;\n"
-            "            }\n"
+            '        if (isMain && (thinkingActive || chunk.kind === "thinking")) {\n'
+            '          thinkingActive = chunk.kind === "thinking";\n'
+            "          if (thinkingActive) {\n"
+            '            if (chunk.index !== liveBlock) liveThinking = "";\n'
+            "            liveBlock = chunk.index;\n"
             "            liveThinking += chunk.text;\n"
-            '            try { $.ui.invalidate("ui.render"); } catch {}\n'
-            '          } else if (thinkingActive && (chunk.kind === "text" || chunk.kind === "tool" || chunk.kind === "stop")) {\n'
-            "            thinkingActive = false;\n"
-            '            liveThinking = "";\n'
-            '            try { $.ui.invalidate("ui.render"); } catch {}\n'
             "          }\n"
+            '          try { $.ui.invalidate("ui.render"); } catch {}\n'
             "        }\n"
             "        yield chunk;\n"
             "      }\n"
             "    } finally {\n"
-            "      if (isMain && (thinkingActive || liveThinking)) {\n"
-            "        thinkingActive = false;\n"
-            '        liveThinking = "";\n'
-            '        try { $.ui.invalidate("ui.render"); } catch {}\n'
+            "      if (isMain) {\n"
+            "        liveBlock = -1;\n"
+            "        if (thinkingActive) {\n"
+            "          thinkingActive = false;\n"
+            '          try { $.ui.invalidate("ui.render"); } catch {}\n'
+            "        }\n"
             "      }\n"
             "    }\n"
             "  });\n"
