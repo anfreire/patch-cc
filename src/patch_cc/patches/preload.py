@@ -1114,7 +1114,7 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
         "  }\n",
     ]
 
-    if need_fs or has_custom:
+    if need_fs or need_fetch:
         parts.append(
             "  const _builtin = (m) => (typeof process.getBuiltinModule === 'function' "
             "? process.getBuiltinModule(m) : require(m));\n"
@@ -1125,7 +1125,7 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
             '  const path = _builtin("path");\n'
             '  const os = _builtin("os");\n'
         )
-    if has_custom:
+    if need_fetch:
         parts.append(
             '  const zlib = (() => { try { return _builtin("zlib"); } catch { return null; } })();\n'
         )
