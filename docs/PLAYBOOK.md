@@ -63,9 +63,9 @@ Hooks inspect `_cliArgs` (`process.argv.slice(2)`):
 - `_isInteractive`: `process.stdout.isTTY && !_isHeadless && !_isInfoOrSubcmd`.
 
 Each UI patch's plugin gets its `--plugin-dir` only when
-`_isInteractive && !--bare`. The `subagent-models` plugin is also injected on
-headless `-p` runs (`!_isInfoOrSubcmd && !--bare`) so subagent pins work there
-too; no other plugin is materialized or loaded there.
+`_isInteractive && !--bare`. The `subagent-models` and `peer-envelope` plugins
+are also injected on headless `-p` runs (`!_isInfoOrSubcmd && !--bare`); no
+other plugin is materialized or loaded there.
 `max-effort` injects `--effort max` under `!_isInfoOrSubcmd && !--bare` (unless
 `--effort` or `CLAUDE_CODE_EFFORT_LEVEL` is explicitly set).
 
@@ -294,9 +294,20 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
 
 ### `peer-envelope` — Unwrap peer messages (`default=False`, `hidden=True`)
 
-- **How it works:** In the unified `fetch` hook, strips exact cross-session
-  peer preambles (`Another Claude session sent a message…`) and trailing
-  warning paragraphs from `role: "user"` message strings and text blocks.
+- **How it works:** In its plugin (loaded in both interactive and headless runs
+  via `HEADLESS_PLUGINS`), registers `on("session.append", { origin: { kind:
+  "peer" } }, ...).catch(...)` and strips Claude's cross-session peer preamble
+  (`Another Claude session sent a message…`, `A peer session sent a message…`)
+  and matching warning paragraph from text blocks while preserving any outer
+  `<system-reminder>` (including `id="..."`) wrapper. Keeping the wrapper intact
+  satisfies the engine's rewrite check on mid-turn `queued_command` attachments
+  (so no plugin-rewrite notice is injected), and rewriting at `session.append`
+  cleans both the `.jsonl` transcript and every wire shape (`role: "user"`,
+  `role: "system"`, and `tool_result`-folded reminders).
+- **Limits:** Shares the plugin-engine gates (`--bare` and
+  `tengu_plugin_hooks_modules`) and only cleans newly appended rows — like the
+  pre-AOT source patch, messages already stored in an earlier `.jsonl` before
+  patching are replayed as stored on `--resume`.
 
 ## Verification & maintenance workflow
 
@@ -333,9 +344,9 @@ What `doctor` covers — and what it does not:
   the engine's reason (`"command.run" is not an event`), exactly as `apply` would
   before leaving it out; the bake then covers what remains.
 - **Does not prove:** interactive PTY rendering, `turn.step` / `ui.render` /
-  `agent.spawn` runtime flows, that the engine loads hooks modules at all,
-  `max-effort` persistence across sessions, virtual-FD `settings.json` reads,
-  custom-model routing, or TUI menu flows.
+  `agent.spawn` / `session.append` runtime flows, that the engine loads hooks
+  modules at all, `max-effort` persistence across sessions, virtual-FD
+  `settings.json` reads, custom-model routing, or TUI menu flows.
 
 ### 2. Inspecting a patched binary
 
@@ -353,7 +364,7 @@ trailing `//patch-cc {...}` manifest line).
     segment layout changed beyond `PT_BUN_AOT` + 3 `PT_LOAD` segments.
   - Inspect the `BUNAOT01` header around `+0x50..+0x100` to confirm `+0x59`,
     `+0x5C`, and `+0xF8` (`WTF::StringImpl` table).
-- **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `Placed`, `agent.spawn`) stop firing:**
+- **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `Placed`, `agent.spawn`, `session.append`) stop firing:**
   - `doctor` already asks the new binary's `plugin validate` about each
     patch's plugin and names the refused ones; a hook that validates but no
     longer fires is a changed prop or component, not a changed event.

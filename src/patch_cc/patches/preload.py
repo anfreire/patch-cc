@@ -3,7 +3,8 @@
 All twelve visible patches (plus hidden ``peer-envelope``) compile into one
 minimal, self-contained preload module that Bun loads before Claude Code starts,
 paired with one minimal official Claude Code plugin per hook-backed patch (for
-``ui.render``, ``turn.step``, ``command.run`` and ``agent.spawn``)
+``ui.render``, ``turn.step``, ``command.run``, ``agent.spawn`` and
+``session.append``)
 materialized under ``$XDG_DATA_HOME/patch-cc/plugins/<patch-id>/``. The engine
 refuses a hooks module whole and allows one per plugin, so a plugin per patch is
 what keeps an event one build lacks from costing every other patch. Every
@@ -24,7 +25,7 @@ HOOKS_JSON = '{"modules":["./hooks.js"]}\n'
 HOOKS_MODULE = "hooks/hooks.js"
 STATE_CONTRACT = "types/index.d.ts"
 _PLUGIN_STATE = {"live-thinking": "{ frame: number }"}
-HEADLESS_PLUGINS = frozenset({"subagent-models"})
+HEADLESS_PLUGINS = frozenset({"subagent-models", "peer-envelope"})
 SYNCED_WINDOW_ENV = "PATCH_CC_SYNCED_CONTEXT_TOKENS"
 
 
@@ -126,6 +127,38 @@ _MAX_EFFORT_HOOKS = (
     "    yield* next(e);\n"
     "  });\n"
 )
+
+
+_PEER_ENVELOPE_HOOKS = r"""  const _peerHeader =
+    "(?:Another Claude session sent a message(?: while you were working)?"
+    + "|A peer session sent a message while you were working):\\n";
+  const _peerEnvelope = new RegExp(
+    "(^|\\n\\n|<system-reminder(?: [^>\\n]*)?>\\n)"
+    + _peerHeader
+    + "([\\s\\S]*?)"
+    + "\\n\\n(?:"
+    + "This came from another Claude session"
+    + '|That "other Claude session" is an agent'
+    + "|This is from another Claude session, not your user\\."
+    + "|IMPORTANT: This is NOT from your user"
+    + ")[^\\n]*(?=$|\\n</system-reminder(?: [^>\\n]*)?>\\s*$|\\n\\n"
+    + _peerHeader
+    + ")",
+    "g"
+  );
+  on("session.append", { origin: { kind: "peer" } }, ($, e, next) => {
+    if (!Array.isArray(e.message.content)) return next(e);
+    let changed = false;
+    const content = e.message.content.map((b) => {
+      if (!b || b.type !== "text" || typeof b.text !== "string") return b;
+      const text = b.text.replace(_peerEnvelope, (_, lead, body) => lead + body);
+      if (text === b.text) return b;
+      changed = true;
+      return { ...b, text };
+    });
+    return changed ? next({ ...e, message: { ...e.message, content } }) : next(e);
+  }).catch(($, e, next) => next(e));
+"""
 
 
 def plugin_files(config: RuntimeConfig) -> dict[str, dict[str, str]]:
@@ -329,6 +362,9 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
             "    return next({ ...e, model: pin });\n"
             "  }).catch(($, e, next) => next(e));\n"
         )
+
+    if config.peer_envelope:
+        hooks["peer-envelope"] = _PEER_ENVELOPE_HOOKS
 
     return hooks
 
@@ -808,68 +844,11 @@ def _json_parse_block(config: RuntimeConfig) -> str:
 """
 
 
-def _peer_unwrap_helper() -> str:
-    """Exact peer-message preamble & warning stripper."""
-    return r"""
-  const _peerPrefixes = [
-    "Another Claude session sent a message while you were working:\n",
-    "Another Claude session sent a message:\n",
-    "A peer session sent a message while you were working:\n",
-  ];
-  const _peerWarnings = [
-    "This came from another Claude session",
-    'That "other Claude session" is an agent',
-    "This is from another Claude session, not your user.",
-    "IMPORTANT: This is NOT from your user",
-  ];
-
-  function _unwrapPeerText(text) {
-    if (typeof text !== "string") return text;
-    let body = null;
-    for (const pre of _peerPrefixes) {
-      if (text.startsWith(pre)) { body = text.slice(pre.length); break; }
-    }
-    if (body === null) return text;
-    const sep = body.lastIndexOf("\n\n");
-    if (sep !== -1) {
-      const tail = body.slice(sep + 2);
-      if (_peerWarnings.some((w) => tail.startsWith(w))) {
-        return body.slice(0, sep);
-      }
-    }
-    return body;
-  }
-
-  function _unwrapPeerMessages(messages) {
-    if (!Array.isArray(messages)) return false;
-    let changed = false;
-    for (const msg of messages) {
-      if (!msg || msg.role !== "user") continue;
-      if (typeof msg.content === "string") {
-        const next = _unwrapPeerText(msg.content);
-        if (next !== msg.content) { msg.content = next; changed = true; }
-      } else if (Array.isArray(msg.content)) {
-        for (const block of msg.content) {
-          if (block && block.type === "text" && typeof block.text === "string") {
-            const next = _unwrapPeerText(block.text);
-            if (next !== block.text) { block.text = next; changed = true; }
-          }
-        }
-      }
-    }
-    return changed;
-  }
-"""
-
-
 def _fetch_block(config: RuntimeConfig) -> str:
     """Single fresh-identity ``globalThis.fetch`` hook serving all wire patches."""
     has_custom = bool(config.custom_models and config.endpoint)
     custom_ids = [m.id for m in config.custom_models] if has_custom else []
     want_summarized = config.live_thinking or config.thinking_inline
-    helpers: list[str] = []
-    if config.peer_envelope:
-        helpers.append(_peer_unwrap_helper())
 
     key_reader = ""
     if has_custom:
@@ -890,7 +869,7 @@ def _fetch_block(config: RuntimeConfig) -> str:
 
     return f"""
   // -- Unified /v1/messages fetch hook (fresh-identity getter bypasses client cache)
-{"".join(helpers)}{key_reader}
+{key_reader}
   function _decodeBody(raw) {{
     if (typeof raw === "string") return {{ text: raw, gzipped: false }};
     if (raw instanceof Uint8Array || raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {{
@@ -989,12 +968,6 @@ def _fetch_block(config: RuntimeConfig) -> str:
           bodyDirty = true;
         }'''
         if want_summarized
-        else ""
-    }
-
-        {
-        "if (bodyObj && _unwrapPeerMessages(bodyObj.messages)) bodyDirty = true;"
-        if config.peer_envelope
         else ""
     }
 
@@ -1127,7 +1100,6 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
         or config.live_thinking
         or config.thinking_inline
         or has_custom
-        or config.peer_envelope
     )
     need_json = config.strip_atis or has_custom
     need_fs = need_settings or has_custom or has_plugin or config.max_effort
