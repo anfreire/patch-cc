@@ -9,7 +9,8 @@ Claude Code ships as a [Bun](https://bun.sh) single-file executable. The app
 payload is embedded in a dedicated section:
 
 - **Linux**: an ELF64 section named `.bun`
-- **macOS**: a Mach-O section `__BUN,__bun`
+- **macOS**: a Mach-O section `__BUN,__bun` (pre-AOT) or `__BUN,__bun_data`
+  spanning into `__BUN_CODE` and `__BUN_DATA` (AOT, seen from `2.1.353`)
 - **Windows**: a PE `.bun` section (not supported here)
 
 Inside that section is a *Bun module graph*: a flat arena of payloads, a module
@@ -54,7 +55,9 @@ page-aligned `0x4000` after the 8-byte section size prefix):
 - `+0xF8` (`(u32 rel_off, u32 byte_len)`): array of pre-initialized 24-byte
   `WTF::StringImpl` descriptors for string constants compiled into the image
   (used by `custom-models` collision discovery to enumerate Claude's built-in
-  model IDs and aliases without needing JS source).
+  model IDs and aliases without needing JS source). Linux only: Mach-O builds
+  leave `+0x38` zero and the table's pointers to load-time fixups, so
+  discovery finds nothing there.
 
 ## The rule: never move a pristine byte
 
@@ -69,8 +72,7 @@ existing Claude module**:
 
 1. Copy the entire pristine arena verbatim in place.
    - On `BUNAOT01` builds, first validate the pristine header layout (`+0x59 == 1`,
-     `+0x5C == 0`, and `+0xF8` string table `(rel_off, byte_len)` in bounds and
-     24-byte aligned) — refusing cleanly if a future Bun release shifts header
+     `+0x5C == 0`) — refusing cleanly if a future Bun release shifts header
      fields — then flip only those two header bytes in place (`+0x59 = 0`,
      `+0x5C = 1`), unlocking Bun's embedded `--preload` loader without touching
      any AOT machine code or rodata.
@@ -132,12 +134,18 @@ a header table, an unrelated spanning segment, or a misaligned `PT_LOAD` shift.
 
 ### macOS (Mach-O)
 
-macOS uses LIEF ([src/patch_cc/bun/macho.py](../src/patch_cc/bun/macho.py)) to
-extend `__BUN,__bun` page-aligned and then applies an ad-hoc `codesign`
-(mandatory on Apple Silicon). Note: Mach-O AOT builds (`2.1.339+` on Darwin)
-have not yet been verified on macOS hardware — if Apple's AOT layout splits
-`__BUN` into multiple segments analogous to Linux `PT_BUN_AOT`, `macho.py` will
-need matching verification before claiming macOS AOT parity.
+The blob starts at the `__BUN` segment's section and runs for its `u64` size
+prefix. Older builds hold it in one `__BUN,__bun` section. Newer AOT builds
+(seen from `2.1.353`) split it across three back-to-back segments, contiguous in the file and in memory,
+analogous to the Linux `PT_LOAD` trio: `__BUN,__bun_data` (header and rodata),
+`__BUN_CODE,__bun_code` (machine code) and `__BUN_DATA,__bun_data` (trailing
+data, module table and trailer). Both layouts follow one rule
+([src/patch_cc/bun/macho.py](../src/patch_cc/bun/macho.py)): read the span
+straight from the file, require every byte of it to sit in `__BUN*` sections
+laid end to end, grow only the segment that holds its end (the last before
+`__LINKEDIT`) page-aligned via LIEF, splice the new blob over the old bytes at
+the original offset, and apply an ad-hoc `codesign` (mandatory on Apple
+Silicon).
 
 ## The manifest
 
@@ -167,9 +175,8 @@ than mistaken for pristine originals.
   tree-sitter ([src/patch_cc/syntax.py](../src/patch_cc/syntax.py)) before
   touching disk.
 - **AOT header validation:** On `BUNAOT01` builds, `blob.append_preload()`
-  checks that `+0x59 == 1`, `+0x5C == 0`, and `+0xF8` points to a valid
-  24-byte-aligned `WTF::StringImpl` table before flipping any byte, turning a
-  future header shift into a clean refusal.
+  checks that `+0x59 == 1` and `+0x5C == 0` before flipping either byte,
+  turning a future header shift into a clean refusal.
 - **Byte-exact verification:** After staging the rewritten binary,
   `container.verify()` ([src/patch_cc/bun/container.py](../src/patch_cc/bun/container.py))
   re-parses it from disk and asserts:

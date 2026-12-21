@@ -58,6 +58,7 @@ AOT_MAGIC = b"BUNAOT01"
 AOT_PAGE_OFFSET = 0x3FF8
 AOT_HEADER_MIN = 0x100
 #: Expected load VA of the AOT header (u64), used to resolve StringImpl pointers.
+#: Zero on Mach-O, where the table's pointers are left to load-time fixups.
 AOT_OFF_VA = 0x38
 #: Header flag bytes that block ``--preload`` on compiled builds:
 #: ``+0x59`` = ``no_compile_function_source`` (pristine 1 -> clear to 0),
@@ -277,20 +278,6 @@ def _validate_aot_header(data: bytes, aot_off: int, limit: int) -> None:
             f"(expected {AOT_PRISTINE_NO_COMPILE_FUNCTION_SOURCE}), "
             f"+{AOT_OFF_COMPILE_INSPECTOR:#x}={inspector} "
             f"(expected {AOT_PRISTINE_COMPILE_INSPECTOR}); "
-            "the AOT header layout may have shifted -- refusing to patch"
-        )
-    impls_rel, impls_len = struct.unpack_from(
-        "<II", data, aot_off + AOT_OFF_STRING_IMPLS
-    )
-    if (
-        impls_rel == 0
-        or impls_len == 0
-        or impls_len % 24
-        or aot_off + impls_rel + impls_len > limit
-    ):
-        raise BlobError(
-            f"BUNAOT01 string table header at +{AOT_OFF_STRING_IMPLS:#x} "
-            f"(rel={impls_rel:#x}, len={impls_len:#x}) is out of bounds; "
             "the AOT header layout may have shifted -- refusing to patch"
         )
 

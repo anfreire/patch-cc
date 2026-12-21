@@ -362,8 +362,10 @@ trailing `//patch-cc {...}` manifest line).
 - **Container / boot fails in `doctor` or `apply`:**
   - Inspect ELF program headers with `readelf -l <binary>` to see if `.bun`'s
     segment layout changed beyond `PT_BUN_AOT` + 3 `PT_LOAD` segments.
-  - Inspect the `BUNAOT01` header around `+0x50..+0x100` to confirm `+0x59`,
-    `+0x5C`, and `+0xF8` (`WTF::StringImpl` table).
+  - On macOS, inspect `otool -l <binary>` for the `__BUN`, `__BUN_CODE` and
+    `__BUN_DATA` segments and their sections.
+  - Inspect the `BUNAOT01` header around `+0x50..+0x100` to confirm `+0x59`
+    and `+0x5C`.
 - **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `Placed`, `agent.spawn`, `session.append`) stop firing:**
   - `doctor` already asks the new binary's `plugin validate` about each
     patch's plugin and names the refused ones; a hook that validates but no
