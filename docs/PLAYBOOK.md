@@ -300,20 +300,35 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
 
 ### `peer-envelope` — Unwrap peer messages (`default=False`, `hidden=True`)
 
-- **How it works:** In its plugin (loaded in both interactive and headless runs
-  via `HEADLESS_PLUGINS`), registers `on("session.append", { origin: { kind:
-  "peer" } }, ...).catch(...)` and strips Claude's cross-session peer preamble
-  (`Another Claude session sent a message…`, `A peer session sent a message…`)
-  and matching warning paragraph from text blocks while preserving any outer
-  `<system-reminder>` (including `id="..."`) wrapper. Keeping the wrapper intact
-  satisfies the engine's rewrite check on mid-turn `queued_command` attachments
-  (so no plugin-rewrite notice is injected), and rewriting at `session.append`
-  cleans both the `.jsonl` transcript and every wire shape (`role: "user"`,
-  `role: "system"`, and `tool_result`-folded reminders).
+- **What upstream does:** Puts a line above a peer's message (`Another Claude
+  session sent a message…`) and a warning paragraph below it.
+- **How it works:** Its plugin (loaded in interactive and headless runs via
+  `HEADLESS_PLUGINS`) remembers each peer message as it arrives, and takes the
+  frame off where the engine has put one on:
+  1. **Arriving:** `prompt.submit` and `session.receive`, both narrowed to
+     `{ origin: { kind: "peer" } }`, carry the bare text. It takes both: a
+     subagent writing to the main conversation raises only the first, one
+     writing to another subagent only the second.
+  2. **Unwrapping:** `session.append` (`door: "prompt"`) for a message that
+     starts a turn, `prompt.attachment` (`queued_command`) for one that lands in
+     a running turn. The first line and the last paragraph come off only when
+     what is between them is, word for word, a message that arrived. A frame
+     upstream rewords still comes off, one it reshapes stays on, and nothing
+     else is touched.
+  3. **Other senders:** a queued prompt's event does not say who sent it, so
+     frames that open with `The user` or `The coordinator` are left alone by
+     name. Otherwise a prompt typed mid-turn in the words of an earlier peer
+     message would lose its frame and its `user` role.
+- Mid-turn messages are unwrapped at `prompt.attachment` because
+  `session.append` is too late: depending on its remote flags, the engine puts a
+  `<system-reminder id="…">` around the text in between, and a rewrite after
+  that makes the wrapper part of the message, on screen and on the wire (watched
+  on `2.1.355`). Check a change here with and without cached flags.
 - **Limits:** Shares the plugin-engine gates (`--bare` and
-  `tengu_plugin_hooks_modules`) and only cleans newly appended rows — like the
-  pre-AOT source patch, messages already stored in an earlier `.jsonl` before
-  patching are replayed as stored on `--resume`.
+  `tengu_plugin_hooks_modules`). An unwrapped mid-turn message reaches a Claude
+  model as `role: "system"` text and a custom model in the engine's plain
+  `<system-reminder>`. Messages an earlier session stored with their frame are
+  replayed as stored on `--resume`.
 
 ## Verification & maintenance workflow
 

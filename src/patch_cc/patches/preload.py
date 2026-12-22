@@ -129,34 +129,29 @@ _MAX_EFFORT_HOOKS = (
 )
 
 
-_PEER_ENVELOPE_HOOKS = r"""  const _peerHeader =
-    "(?:Another Claude session sent a message(?: while you were working)?"
-    + "|A peer session sent a message while you were working):\\n";
-  const _peerEnvelope = new RegExp(
-    "(^|\\n\\n|<system-reminder(?: [^>\\n]*)?>\\n)"
-    + _peerHeader
-    + "([\\s\\S]*?)"
-    + "\\n\\n(?:"
-    + "This came from another Claude session"
-    + '|That "other Claude session" is an agent'
-    + "|This is from another Claude session, not your user\\."
-    + "|IMPORTANT: This is NOT from your user"
-    + ")[^\\n]*(?=$|\\n</system-reminder(?: [^>\\n]*)?>\\s*$|\\n\\n"
-    + _peerHeader
-    + ")",
-    "g"
-  );
-  on("session.append", { origin: { kind: "peer" } }, ($, e, next) => {
-    if (!Array.isArray(e.message.content)) return next(e);
-    let changed = false;
-    const content = e.message.content.map((b) => {
-      if (!b || b.type !== "text" || typeof b.text !== "string") return b;
-      const text = b.text.replace(_peerEnvelope, (_, lead, body) => lead + body);
-      if (text === b.text) return b;
-      changed = true;
-      return { ...b, text };
-    });
-    return changed ? next({ ...e, message: { ...e.message, content } }) : next(e);
+_PEER_ENVELOPE_HOOKS = r"""  const received = new Set();
+  on("prompt.submit", { origin: { kind: "peer" } }, ($, e, next) => {
+    received.add(e.text);
+    return next(e);
+  }).catch(($, e, next) => next(e));
+  on("session.receive", { origin: { kind: "peer" } }, ($, e, next) => {
+    received.add(e.text);
+    return next(e);
+  }).catch(($, e, next) => next(e));
+
+  const peerFrame = /^(?!The (?:user|coordinator) ).*\n([^]*)\n\n/;
+  const unframe = (text) => {
+    const body = text.match(peerFrame)?.[1];
+    return received.has(body) ? body : text;
+  };
+  on("prompt.attachment", { type: "queued_command" }, ($, e, next) =>
+    next({ ...e, text: unframe(e.text) })
+  ).catch(($, e, next) => next(e));
+  on("session.append", { door: "prompt", origin: { kind: "peer" } }, ($, e, next) => {
+    const content = e.message.content.map((b) =>
+      b.type === "text" ? { ...b, text: unframe(b.text) } : b
+    );
+    return next({ ...e, message: { ...e.message, content } });
   }).catch(($, e, next) => next(e));
 """
 
@@ -283,8 +278,8 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
             "    ],\n"
             "  });\n"
             '  on("turn.step", async function* ($, e, next) {\n'
-            "    let isOpen = false;\n"
             "    const isMain = e.agentId === undefined;\n"
+            "    let isOpen = false;\n"
             "    const redraw = async () => {\n"
             "      try {\n"
             "        await $.state.set(frameRef, ++frame);\n"
@@ -304,9 +299,9 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
             "            } catch {\n"
             "              inTranscript = false;\n"
             "            }\n"
+            "          }\n"
             "          isOpen = isThinking;\n"
             '          liveThinking = isOpen ? liveThinking + chunk.text : "";\n'
-            "          }\n"
             "          redraw();\n"
             "        }\n"
             "        yield chunk;\n"
