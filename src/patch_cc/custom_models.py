@@ -48,6 +48,10 @@ class CustomModel:
     def label(self) -> str:
         return self.name or self.id
 
+    @property
+    def names(self) -> tuple[str, ...]:
+        return (self.id, self.alias) if self.alias else (self.id,)
+
 
 def model_id(value: str) -> str:
     if not _ID.fullmatch(value) or any(not part for part in value.split("/")):
@@ -162,7 +166,7 @@ def aliases(models: list[CustomModel]) -> dict[str, str]:
 
 
 def model_names(models: list[CustomModel]) -> list[str]:
-    return [*[model.id for model in models], *aliases(models)]
+    return [name for model in models for name in model.names]
 
 
 def endpoint(value: str) -> str:

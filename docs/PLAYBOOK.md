@@ -220,7 +220,7 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   `fstatSync`, `readSync`, `closeSync`, `readFileSync`) with virtual FDs while
   leaving `fs.promises.readFile` untouched, injecting `modelPicker.options`
   (omitting `behavesAs` so custom context windows apply only to custom models),
-  `modelOverrides` (aliases), and `modelSettings[id].maxEffortLevel`, over
+  `modelOverrides` (aliases), and `modelSettings[name].maxEffortLevel`, over
   defaults (`showThinkingSummaries`, `spinnerTipsEnabled`) that any value in
   the file itself outranks. Every traced build (`2.1.314`, `2.1.337`,
   `2.1.339`) saves by writing
@@ -240,7 +240,7 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
 - **Capabilities, context window & stateless history:**
   Prepends specs to `CLAUDE_CODE_MODEL_CAPABILITIES`, points
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at the window of the custom model the main
-  conversation last selected or requested, and appends custom IDs to
+  conversation last selected or requested, and appends the custom models to
   `tengu_curious_tower_stateless_models` in `JSON.parse`. The window is one
   process-wide value, so it follows the main conversation alone: Claude models
   ignore it (watched on `2.1.339`) and a subagent's request (it carries
@@ -250,6 +250,13 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   not its own. A user-exported value is never overridden;
   `PATCH_CC_SYNCED_CONTEXT_TOKENS` mirrors the synced one so a nested `claude`
   can tell an inherited value from the user's.
+- **Lookup by name:** Claude looks a model up by the name the session was given,
+  so one picked by alias (`/model <alias>`, or `model` in the settings) misses
+  whatever is keyed by ID alone. The specs, the stateless list and the effort
+  cap therefore hold each model under both names. Only the stateless list
+  matches by substring: an alias that is part of a Claude model's name
+  (`opus-5`) makes that model send its whole history too, instead of a
+  server-side thread.
 - **Wire routing (`fetch` hook):**
   Intercepts `/v1/messages` and `/v1/messages/count_tokens`, rewrites aliases to
   canonical IDs, strips `context_management` and `context-management*` betas,

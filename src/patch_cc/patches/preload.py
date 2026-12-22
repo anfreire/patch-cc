@@ -18,7 +18,13 @@ import json
 
 from .. import syntax
 from ..bun.container import BOOT_CHECK_ENV, BOOT_CHECK_SENTINEL
-from ..custom_models import EFFORT_LADDER, KEY_ENV, CustomModel, aliases
+from ..custom_models import (
+    EFFORT_LADDER,
+    KEY_ENV,
+    CustomModel,
+    aliases,
+    model_names,
+)
 from .base import RuntimeConfig, js_string
 
 HOOKS_JSON = '{"modules":["./hooks.js"]}\n'
@@ -73,7 +79,7 @@ def _describe_model(model: CustomModel) -> str:
 
 
 def _capability_spec(model: CustomModel) -> str:
-    """``CLAUDE_CODE_MODEL_CAPABILITIES`` fragment for one custom model."""
+    """``CLAUDE_CODE_MODEL_CAPABILITIES`` fragments for one custom model."""
     caps = ["-mid_conv_system", "-mid_conv_tool_change", "-context_management"]
     if not model.efforts:
         caps.extend(["-effort", "-xhigh_effort", "-max_effort"])
@@ -81,7 +87,7 @@ def _capability_spec(model: CustomModel) -> str:
         caps.append("effort")
         caps.append("xhigh_effort" if "xhigh" in model.efforts else "-xhigh_effort")
         caps.append("max_effort" if "max" in model.efforts else "-max_effort")
-    return f"{model.id}={','.join(caps)}"
+    return ";".join(f"{name}={','.join(caps)}" for name in model.names)
 
 
 def _max_effort_for(model: CustomModel) -> str | None:
@@ -370,9 +376,10 @@ def _settings_block(config: RuntimeConfig) -> str:
     ]
     alias_map = aliases(config.custom_models)
     model_settings = {
-        m.id: {"maxEffortLevel": cap}
+        name: {"maxEffortLevel": cap}
         for m in config.custom_models
         if (cap := _max_effort_for(m)) is not None
+        for name in m.names
     }
     setting_defaults: dict[str, bool] = {}
     if config.live_thinking or config.thinking_inline:
@@ -785,12 +792,12 @@ def _max_effort_block(config: RuntimeConfig) -> str:
 
 def _json_parse_block(config: RuntimeConfig) -> str:
     """Strip ``.atis`` and mark custom models stateless in GrowthBook features."""
-    custom_ids = [m.id for m in config.custom_models]
+    stateless = model_names(config.custom_models)
     return f"""
   // -- JSON.parse hygiene (thinking-summaries .atis strip / custom-models stateless list)
   const _origJsonParse = JSON.parse;
   const _stripAtis = {"true" if config.strip_atis else "false"};
-  const _statelessIds = {json.dumps(custom_ids, separators=(",", ":"))};
+  const _statelessNames = {json.dumps(stateless, separators=(",", ":"))};
 
   function _appendStateless(map) {{
     if (!map || typeof map !== "object" || Array.isArray(map)) return;
@@ -799,8 +806,8 @@ def _json_parse_block(config: RuntimeConfig) -> str:
     const parts = cur ? cur.split(",").map((s) => s.trim()).filter(Boolean) : [];
     const seen = new Set(parts);
     let changed = false;
-    for (const id of _statelessIds) {{
-      if (!seen.has(id)) {{ parts.push(id); seen.add(id); changed = true; }}
+    for (const name of _statelessNames) {{
+      if (!seen.has(name)) {{ parts.push(name); seen.add(name); changed = true; }}
     }}
     if (changed) map[key] = parts.join(",");
   }}
@@ -814,7 +821,7 @@ def _json_parse_block(config: RuntimeConfig) -> str:
           delete val.data.atis;
         }}
       }}
-      if (_statelessIds.length > 0) {{
+      if (_statelessNames.length > 0) {{
         if (val.cachedGrowthBookFeatures) _appendStateless(val.cachedGrowthBookFeatures);
         if (val.cachedFeatureFlags) _appendStateless(val.cachedFeatureFlags);
         if (val.features && typeof val.features === "object" && !Array.isArray(val.features)) {{
@@ -822,7 +829,7 @@ def _json_parse_block(config: RuntimeConfig) -> str:
           if (f && typeof f === "object" && typeof f.defaultValue === "string") {{
             const parts = f.defaultValue ? f.defaultValue.split(",").map((s) => s.trim()).filter(Boolean) : [];
             const seen = new Set(parts);
-            for (const id of _statelessIds) if (!seen.has(id)) parts.push(id);
+            for (const name of _statelessNames) if (!seen.has(name)) parts.push(name);
             f.defaultValue = parts.join(",");
           }}
         }}
