@@ -145,7 +145,7 @@ Every patched binary ends its embedded `/$bunfs/root/__patch_cc.js` module with
 one JSON comment line recording exactly what landed:
 
 ```js
-//patch-cc {"v":2,"tool":"<version>","patches":[...],"custom_models":{...},"subagent_models":{...},"brand":...,"suffix":...}
+//patch-cc {"v":2,"tool":"<version>","patches":[...],"custom_models":{...},"subagent_models":{...},"suffix":...}
 ```
 
 Every key after `patches` is declared once via `Patch.setting` so the manifest,

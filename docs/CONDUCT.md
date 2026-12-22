@@ -55,8 +55,7 @@ shape that already absorbs every case, found rather than bolted on.
      `CLAUDE_CODE_MAX_CONTEXT_TOKENS`).
   2. Wire protocol boundaries (`globalThis.fetch` on `/v1/messages` and
      `/v1/messages/count_tokens`, Anthropic SSE frames).
-  3. Minimal, narrowly scoped stdio/console boundaries (`branding`,
-     `version-marker`).
+  3. Minimal, narrowly scoped console boundaries (`version-marker`).
 
   When a feature cannot be done gracefully on those surfaces without brittle
   hacks or UX regressions, drop it rather than shipping a clumsy approximation.

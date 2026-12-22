@@ -1,4 +1,4 @@
-"""The patch registry: all twelve visible patches plus hidden peer-envelope.
+"""The patch registry: all eleven visible patches plus hidden peer-envelope.
 
 ``custom-models`` runs before ``subagent-models`` on purpose so a subagent
 pinned to a custom model lands only when ``custom-models`` actually registered
@@ -11,7 +11,6 @@ from ..bun import Bundle
 from ..custom_models import endpoint, model_names
 from . import preload
 from .base import (
-    DEFAULT_BRAND,
     DEFAULT_SUFFIX,
     GROUP_CHROME,
     GROUP_MODELS,
@@ -20,7 +19,6 @@ from .base import (
     Outcome,
     Patch,
     RuntimeConfig,
-    derived_brand,
     string_setting,
 )
 from .models import (
@@ -151,16 +149,6 @@ def _version_marker(
     outcome.applied = 1
 
 
-def _branding(
-    _bundle: Bundle, options: Options, config: RuntimeConfig, outcome: Outcome
-) -> None:
-    if not options.rebrands:
-        return
-    config.brand = options.brand
-    outcome.candidates = 1
-    outcome.applied = 1
-
-
 def _peer_envelope(
     _bundle: Bundle, _options: Options, config: RuntimeConfig, outcome: Outcome
 ) -> None:
@@ -251,14 +239,6 @@ ALL_PATCHES: list[Patch] = [
         setting=string_setting("suffix", "version_suffix", DEFAULT_SUFFIX),
     ),
     Patch(
-        id="branding",
-        title="Custom startup name",
-        group=GROUP_CHROME,
-        fn=_branding,
-        default=False,
-        setting=string_setting("brand", "brand", DEFAULT_BRAND),
-    ),
-    Patch(
         id="peer-envelope",
         title="Unwrap peer messages",
         group=GROUP_OUTPUT,
@@ -292,7 +272,6 @@ def by_group(*, show_hidden: bool) -> dict[str, list[Patch]]:
 
 __all__ = [
     "ALL_PATCHES",
-    "DEFAULT_BRAND",
     "DEFAULT_SUFFIX",
     "GROUP_ORDER",
     "INHERIT",
@@ -304,7 +283,6 @@ __all__ = [
     "by_group",
     "claimed_model_names",
     "default_ids",
-    "derived_brand",
     "discover_agents",
     "discover_models",
     "ids",

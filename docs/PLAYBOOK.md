@@ -1,6 +1,6 @@
 # Patch playbook
 
-For maintainers. How all twelve visible patches (plus hidden `peer-envelope`)
+For maintainers. How all eleven visible patches (plus hidden `peer-envelope`)
 work at runtime, why each hook sits where it does, and how to diagnose or
 repair a surface when a Claude Code update changes underneath it.
 
@@ -294,12 +294,6 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   `2.1.332`; an explicit value in the file on disk wins. Watched on `2.1.314`
   and `2.1.339`.
 
-### `branding` — Custom startup name (`default=False`, configurable)
-
-- **How it works:** On TTY stdout, rewrites only the three chrome sites
-  containing `"Claude Code"`: OSC 0/2 window title, bold startup badge with
-  cursor column shifted by `brand.length - 11`, and `"Welcome to Claude Code"`.
-
 ### `version-marker` — Mark `--version` as patched (`default=True`, configurable)
 
 - **How it works:** Wraps `console.log`; when called with a single string
@@ -413,5 +407,5 @@ trailing `//patch-cc {...}` manifest line).
   temp directory (never touching real `~/.claude/` or the installed binary)
   against a local mock Anthropic SSE server driving `thinking` → `Read` →
   `Write` → `Agent` → `text`, `/effort max` persistence across restarts,
-  custom-model routing (by ID and by alias), branding, `--version`, and peer
+  custom-model routing (by ID and by alias), `--version`, and peer
   messages arriving idle and mid-turn, with and without cached remote flags.

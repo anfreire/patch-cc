@@ -42,7 +42,6 @@ from .bun import Bundle, BunError, container
 from .custom_models import CustomModel
 from .patches import (
     ALL_PATCHES,
-    DEFAULT_BRAND,
     DEFAULT_SUFFIX,
     INHERIT,
     BuiltinAgent,
@@ -50,7 +49,6 @@ from .patches import (
     Patch,
     by_group,
     claimed_model_names,
-    derived_brand,
     discover_agents,
     discover_models,
     validate_models,
@@ -131,15 +129,6 @@ class PatchRow:
 
 
 @dataclass(slots=True)
-class TextRow:
-    """A free-text value; edited in the input modal, never a list row."""
-
-    key: str
-    label: str
-    value: str
-
-
-@dataclass(slots=True)
 class _ModelPick:
     """One saved or discovered model in the draft checklist."""
 
@@ -162,7 +151,7 @@ class MenuModel:
     patch_rows: dict[str, PatchRow] = field(default_factory=dict)
     #: The saved subagent pins as edited here, those this build cannot take too.
     pins: dict[str, str] = field(default_factory=dict)
-    text_rows: dict[str, TextRow] = field(default_factory=dict)
+    version_suffix: str = DEFAULT_SUFFIX
     #: Custom models to register -- edited in the
     #: Custom models submenu, seeded and saved exactly like every other choice here.
     custom_models: list[CustomModel] = field(default_factory=list)
@@ -196,16 +185,11 @@ class MenuModel:
         model.custom_models = list(seed.options.custom_models)
         model.endpoint = seed.options.endpoint
         model.pins = dict(seed.options.subagent_models)
+        model.version_suffix = seed.options.version_suffix
         model.show_hidden = seed.show_hidden
         for patches in by_group(show_hidden=True).values():
             for patch in patches:
                 model.patch_rows[patch.id] = PatchRow(patch, patch.id in seed.patches)
-
-        brand = seed.options.brand
-        model.text_rows["brand"] = TextRow("brand", "name", brand)
-        model.text_rows["suffix"] = TextRow(
-            "suffix", "marker", seed.options.version_suffix
-        )
 
         asked = model.selection().active().options.subagent_models
         shown = model.shown()
@@ -258,8 +242,7 @@ class MenuModel:
     def selection(self) -> cache.Selection:
         """All preferences; Selection.active derives what the binary should receive."""
         options = Options(
-            brand=self.text_rows["brand"].value.strip() or derived_brand(),
-            version_suffix=self.text_rows["suffix"].value.strip() or DEFAULT_SUFFIX,
+            version_suffix=self.version_suffix,
             subagent_models=dict(self.pins),
             custom_models=list(self.custom_models),
             endpoint=self.endpoint,
@@ -806,14 +789,13 @@ class MenuApp:
     def _activate(self, row: PatchRow) -> None:
         """Enter on a patch: toggle plain ones, configure configurable ones."""
         patch_id = row.patch.id
-        text_keys = {"branding": "brand", "version-marker": "suffix"}
         if patch_id == "subagent-models":
             if not self.model.agents:
                 self.flash = "no agents discovered in this bundle"
                 return
             self._open_agents_modal()
-        elif patch_id in text_keys:
-            self._open_text_modal(text_keys[patch_id])
+        elif patch_id == "version-marker":
+            self._open_suffix_modal(row)
         elif patch_id == "custom-models":
             self._open_custom_menu(row)  # submenu: pick models / set endpoint URL
         else:
@@ -902,19 +884,13 @@ class MenuApp:
             picked,
         )
 
-    def _open_text_modal(self, key: str) -> None:
-        row = self.model.text_rows[key]
-        titles = {"brand": "Startup name", "suffix": "--version marker"}
-
+    def _open_suffix_modal(self, row: PatchRow) -> None:
         def entered(value: object) -> None:
             if isinstance(value, str) and value.strip():
-                row.value = value.strip()
-                patch_id = {"brand": "branding", "suffix": "version-marker"}[key]
-                self.model.patch_rows[patch_id].on = (
-                    key != "brand" or row.value != DEFAULT_BRAND
-                )
+                self.model.version_suffix = value.strip()
+                row.on = True
 
-        self._push(InputModal(titles[key], row.value), entered)
+        self._push(InputModal("--version marker", self.model.version_suffix), entered)
 
     # -- custom models: one configuration, populated manually or by discovery
 
@@ -1834,10 +1810,8 @@ class MenuApp:
             if not count:
                 return Text("defaults", style="dim")
             return Text(f"{count} override{'s' if count != 1 else ''}", style=_VALUE)
-        if row.patch.id == "branding":
-            return Text(model.text_rows["brand"].value, style=_VALUE)
         if row.patch.id == "version-marker":
-            return Text(model.text_rows["suffix"].value, style=_VALUE)
+            return Text(model.version_suffix, style=_VALUE)
         if row.patch.id == "custom-models":
             count = len(model.custom_models)
             if not count:

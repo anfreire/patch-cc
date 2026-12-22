@@ -13,39 +13,20 @@ if TYPE_CHECKING:
 
 GROUP_OUTPUT = "Output & display"
 GROUP_MODELS = "Models & effort"
-GROUP_CHROME = "Chrome & branding"
-
-#: Default brand: the name shown unless the user overrides it.
-DEFAULT_BRAND = "Claude Code"
+GROUP_CHROME = "Chrome"
 
 #: Default --version marker text.
 DEFAULT_SUFFIX = "(patched)"
-
-
-def derived_brand() -> str:
-    """The branding default: the system username, possessive."""
-    import getpass
-
-    try:
-        user = getpass.getuser().strip()
-    except Exception:  # noqa: BLE001 - however it fails, the answer is the same
-        user = ""
-    return f"{user}'s Code" if user else DEFAULT_BRAND
 
 
 @dataclass(slots=True)
 class Options:
     """User customisation handed to every patch."""
 
-    brand: str = DEFAULT_BRAND
     version_suffix: str = DEFAULT_SUFFIX
     subagent_models: dict[str, str] = field(default_factory=dict)
     custom_models: list[CustomModel] = field(default_factory=list)
     endpoint: str = ""
-
-    @property
-    def rebrands(self) -> bool:
-        return self.brand != DEFAULT_BRAND
 
 
 @dataclass(slots=True)
@@ -68,7 +49,6 @@ class RuntimeConfig:
     subagent_models: dict[str, str] = field(default_factory=dict)
     spinner_tips: bool = False
     peer_envelope: bool = False
-    brand: str | None = None
     version_suffix: str | None = None
     endpoint: str = ""
     custom_models: list[CustomModel] = field(default_factory=list)
@@ -117,7 +97,7 @@ class Setting:
 
 
 def string_setting(key: str, field: str, default: str) -> Setting:
-    """A :class:`Setting` for a plain string value (``brand``, ``suffix``)."""
+    """A :class:`Setting` for a plain string value (``suffix``)."""
 
     def parse(value: object) -> str:
         return value if isinstance(value, str) and value else default

@@ -107,7 +107,6 @@ def _synthetic_options(agents: list[BuiltinAgent], models: list[str]) -> Options
         chosen = next((a.name for a in agents if a.name == "Explore"), agents[0].name)
         pins[chosen] = target
     return Options(
-        brand="patch-cc doctor",
         subagent_models=pins,
         custom_models=custom,
         endpoint="http://127.0.0.1:8317",

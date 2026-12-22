@@ -7,7 +7,7 @@ An interactive patcher for the **Claude Code native binary** — including Bun
 AOT-compiled builds (`2.1.339+`) as well as earlier JS+bytecode builds. Pick
 the tweaks you want — live thinking streaming, expanded tool calls and thinking
 blocks, coloured diffs for new files, subagent prompts and model overrides,
-persistent max effort, your own startup name, **custom models through your own
+persistent max effort, **custom models through your own
 Anthropic-compatible endpoint** — and apply them to your installed `claude`.
 Fully reversible: a pristine backup is kept, `patch-cc restore` puts it back.
 No Node, no Bun.
@@ -31,7 +31,7 @@ uvx --no-cache patch-cc        # fullscreen menu, no install needed
 
 The menu is a single centered panel: move with `↑ ↓`, toggle with `space`,
 press `s` to apply. Patches that carry a setting — subagent models, custom
-models, the startup name, the `--version` marker — open a centered modal on
+models, the `--version` marker — open a centered modal on
 `enter`, and the row then shows what you chose. Built-in Claude model names
 and subagents are **discovered from your binary itself** (and custom models
 from your endpoint, with manual entry available), so a custom model id or alias
@@ -61,9 +61,8 @@ patch-cc                       # then just run it
 | Models & effort | Persist max effort | Remember `max` effort across new sessions while keeping in-session `/effort` switches working |
 | | Custom models | Register external models and route them to an Anthropic-compatible endpoint — see [Custom models](#custom-models) |
 | | Override subagent models | Pin built-in subagents (`Explore`, `Plan`, …) to any discovered or custom model |
-| Chrome & branding | Disable spinner tips | Turn spinner tips off unless your own `spinnerTipsEnabled` says otherwise |
+| Chrome | Disable spinner tips | Turn spinner tips off unless your own `spinnerTipsEnabled` says otherwise |
 | | Mark `--version` as patched | Appends `(patched)` — or any marker you choose |
-| | Custom startup name | Defaults to `<your username>'s Code` |
 
 ## Usage
 
@@ -144,7 +143,7 @@ still apply. Bedrock, Vertex and Foundry modes are out of scope.
 Claude auto-updates roughly daily and replaces the binary, which reverts the
 patch. Run `patch-cc apply` — it bakes your saved selection into the new build
 — or open `patch-cc`, whose header reads **pending apply** until you do. The
-startup name and the `--version` marker are visible tells too.
+`--version` marker is a visible tell too.
 
 ## How it works
 

@@ -72,8 +72,6 @@ def applied_value(patch: Patch, outcome: Outcome, options: Options) -> str | Non
     """The value a configurable patch actually wrote, for the report line."""
     if outcome.health != "ok":
         return None
-    if patch.id == "branding":
-        return options.brand
     if patch.id == "version-marker":
         return options.version_suffix
     if patch.id == "subagent-models" and options.subagent_models:

@@ -1,6 +1,6 @@
 """Unified ``/$bunfs/root/__patch_cc.js`` preload and plugin generator.
 
-All twelve visible patches (plus hidden ``peer-envelope``) compile into one
+All eleven visible patches (plus hidden ``peer-envelope``) compile into one
 minimal, self-contained preload module that Bun loads before Claude Code starts,
 paired with one minimal official Claude Code plugin per hook-backed patch,
 materialized under ``$XDG_DATA_HOME/patch-cc/plugins/<patch-id>/``. The engine
@@ -1033,32 +1033,6 @@ def _plugin_block(config: RuntimeConfig, plugins: dict[str, dict[str, str]]) -> 
 """
 
 
-def _stdout_block(brand: str) -> str:
-    """TTY ``process.stdout.write`` hook rewriting the product name for ``branding``."""
-    return (
-        "\n  // -- TTY stdout rewrite (branding)\n"
-        "  if (process.stdout.isTTY) {\n"
-        f"    const _brand = {js_string(brand)};\n"
-        "    const _delta = _brand.length - 11;\n"
-        "    const _origStdoutWrite = process.stdout.write.bind(process.stdout);\n"
-        "    process.stdout.write = function(chunk, ...rest) {\n"
-        '      if (typeof chunk === "string" && chunk.includes("Claude Code")) {\n'
-        r"        chunk = chunk.replace(/(\x1b\][02];[^\x07\x1b]*?)Claude Code/g, (_, pre) => pre + _brand);"
-        "\n"
-        r"        chunk = chunk.replace(/(\x1b\[1m)Claude Code(\x1b\[(\d+)G\x1b\[22m)/g, (_, pre, _post, col) => {"
-        "\n"
-        "          const nextCol = Math.max(1, Number(col) + _delta);\n"
-        r"          return pre + _brand + `\x1b[${nextCol}G\x1b[22m`;"
-        "\n"
-        "        });\n"
-        '        chunk = chunk.replace(/Welcome to Claude Code/g, () => "Welcome to " + _brand);\n'
-        "      }\n"
-        "      return _origStdoutWrite(chunk, ...rest);\n"
-        "    };\n"
-        "  }\n"
-    )
-
-
 def _version_marker_block(suffix: str) -> str:
     """Append custom suffix to ``claude --version`` output."""
     return f"""
@@ -1172,8 +1146,6 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
                 raise ValueError(f"generated {patch_id} hooks.js must be pure ASCII")
             syntax.verify(module.encode("ascii"), label=f"patch-cc {patch_id} hooks.js")
         parts.append(_plugin_block(config, plugins))
-    if config.brand:
-        parts.append(_stdout_block(config.brand))
     if config.version_suffix:
         parts.append(_version_marker_block(config.version_suffix))
 

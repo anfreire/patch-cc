@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .custom_models import model_names
-from .patches import ALL_PATCHES, Options, default_ids, derived_brand, ids
+from .patches import ALL_PATCHES, Options, default_ids, ids
 
 
 def _resolve_ids(raw: list[str], known: set[str]) -> tuple[list[str], list[str]]:
@@ -28,7 +28,7 @@ def cache_path() -> Path:
 @dataclass(slots=True)
 class Selection:
     patches: list[str] = field(default_factory=default_ids)
-    options: Options = field(default_factory=lambda: Options(brand=derived_brand()))
+    options: Options = field(default_factory=Options)
     #: Patch ids the cache named that this tool no longer has, dropped from
     #: :attr:`patches` while loading. Transient (never saved).
     dropped_patches: list[str] = field(default_factory=list)
@@ -61,7 +61,6 @@ class Selection:
         empty = {
             "custom-models": not options.custom_models,
             "subagent-models": not options.subagent_models,
-            "branding": not options.rebrands,
         }
         return Selection(
             [pid for pid in selected if not empty.get(pid)],
