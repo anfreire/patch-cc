@@ -267,8 +267,6 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
         hooks["live-thinking"] = (
             f'  const frameRef = {{ plugin: "{_plugin_name("live-thinking")}", key: "frame" }};\n'
             '  let liveThinking = "";\n'
-            "  let liveBlock = -1;\n"
-            "  let thinkingActive = false;\n"
             "  let frame = 0;\n"
             '  let rowId = "";\n'
             "  let inTranscript = false;\n"
@@ -285,6 +283,7 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
             "    ],\n"
             "  });\n"
             '  on("turn.step", async function* ($, e, next) {\n'
+            "    let isOpen = false;\n"
             "    const isMain = e.agentId === undefined;\n"
             "    const redraw = async () => {\n"
             "      try {\n"
@@ -295,46 +294,41 @@ def _plugin_hooks(config: RuntimeConfig) -> dict[str, str]:
             "    };\n"
             "    try {\n"
             "      for await (const chunk of next(e)) {\n"
-            '        if (isMain && (thinkingActive || chunk.kind === "thinking")) {\n'
-            '          thinkingActive = chunk.kind === "thinking";\n'
-            "          if (thinkingActive) {\n"
-            "            if (chunk.index !== liveBlock) {\n"
-            '              liveThinking = "";\n'
-            '              rowId = "thought-" + frame;\n'
-            "              try {\n"
-            "                inTranscript = (await $.ui.place({ id: rowId })).isPlaced;\n"
-            "              } catch {\n"
-            "                inTranscript = false;\n"
-            "              }\n"
+            '        const isThinking = chunk.kind === "thinking";\n'
+            "        if (isMain && (isThinking || isOpen)) {\n"
+            "          if (!isOpen) {\n"
+            '            liveThinking = "";\n'
+            '            rowId = "thought-" + frame;\n'
+            "            try {\n"
+            "              inTranscript = (await $.ui.place({ id: rowId })).isPlaced;\n"
+            "            } catch {\n"
+            "              inTranscript = false;\n"
             "            }\n"
-            "            liveBlock = chunk.index;\n"
-            "            liveThinking += chunk.text;\n"
+            "          isOpen = isThinking;\n"
+            '          liveThinking = isOpen ? liveThinking + chunk.text : "";\n'
             "          }\n"
             "          redraw();\n"
             "        }\n"
             "        yield chunk;\n"
             "      }\n"
             "    } finally {\n"
-            "      if (isMain) {\n"
-            "        liveBlock = -1;\n"
-            "        if (thinkingActive) {\n"
-            "          thinkingActive = false;\n"
-            "          redraw();\n"
-            "        }\n"
+            "      if (isOpen) {\n"
+            '        liveThinking = "";\n'
+            "        redraw();\n"
             "      }\n"
             "    }\n"
             "  });\n"
             '  on("ui.render", { component: "Placed" }, async ($, e, next) => {\n'
             f'    if (e.props.plugin !== "{_plugin_name("live-thinking")}" || e.props.id !== rowId) return next(e);\n'
             "    try { await $.state.get(frameRef); } catch {}\n"
-            '    const text = thinkingActive ? liveThinking.trim() : "";\n'
+            "    const text = liveThinking.trim();\n"
             "    if (!text) return next(e);\n"
             "    return preview(await $.ui.resolve(e), text);\n"
             "  });\n"
             '  on("ui.render", { component: "Spinner" }, async ($, e, next) => {\n'
             "    try { await $.state.get(frameRef); } catch {}\n"
             "    const row = await next(e);\n"
-            '    const text = thinkingActive && !inTranscript ? liveThinking.trim() : "";\n'
+            '    const text = inTranscript ? "" : liveThinking.trim();\n'
             "    if (!text) return row;\n"
             "    const ui = await $.ui.resolve(e);\n"
             "    const thought = preview(ui, text);\n"
@@ -963,7 +957,8 @@ def _fetch_block(config: RuntimeConfig) -> str:
         {
         '''if (isMessages && !isCustom && bodyObj && bodyObj.thinking && typeof bodyObj.thinking === "object"
             && (bodyObj.thinking.type === "enabled" || bodyObj.thinking.type === "adaptive")
-            && bodyObj.thinking.display !== "summarized") {
+            && bodyObj.thinking.display !== "summarized"
+            && _readDiskSettings()?.showThinkingSummaries !== false) {
           bodyObj.thinking = { ...bodyObj.thinking, display: "summarized" };
           bodyDirty = true;
         }'''

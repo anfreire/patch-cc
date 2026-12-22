@@ -114,9 +114,9 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   `showThinkingSummaries: true`).
 - **How it works:**
   1. Defaults `showThinkingSummaries: true` in the virtual-FD `settings.json`
-     overlay (explicit user `false` on disk wins) and ensures
+     overlay, which reaches every model, custom ones included, and sets
      `body.thinking.display = "summarized"` on Anthropic `/v1/messages` calls
-     (`!isCustom`).
+     (`!isCustom`). An explicit `false` in the file itself turns both off.
   2. In its plugin's `ui.render` hook on `ToolGroup`, passes
      `isExpanded: true` for thinking-only groups (`calls.length === 0`).
 
@@ -125,15 +125,16 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
 - **What upstream does:** Buffers `thinking_delta` chunks until
   `content_block_stop` before rendering a finished thinking block.
 - **How it works:**
-  1. Defaults `showThinkingSummaries: true` in the virtual-FD `settings.json`
-     overlay and sets `body.thinking.display = "summarized"` on Anthropic
-     `/v1/messages` (`!isCustom`).
+  1. Asks every model for the text of its thoughts, as `thinking-inline` does
+     (its step 1).
   2. In its plugin, subscribes to `turn.step` on the main loop
-     (`e.agentId === undefined`), accumulating `chunk.kind === "thinking"` text
-     per block `index`. The first chunk of any other kind hides it: a block's
-     end arrives as an opaque `engine` chunk, which is when the engine draws
-     its own finished row, so waiting for the next `text` or `tool` chunk
-     showed both (watched on `2.1.339`).
+     (`e.agentId === undefined`). Consecutive `chunk.kind === "thinking"`
+     chunks are one thought: the first after any other kind starts it, the next
+     of any other kind hides it. A block's start and end arrive as opaque
+     `engine` chunks, and so does a retry, so a second attempt starts over
+     instead of joining the text of the stream that dropped. The end is also
+     when the engine draws its own finished row: waiting for the next `text` or
+     `tool` chunk showed both (watched on `2.1.339`).
   3. As a block starts, places a row of its own at the transcript's end
      (`$.ui.place`) and draws the in-flight thought there, in `ui.render` on
      `Placed`, using `ui.Text({ dimColor: true, children: "∴ " })` and
@@ -154,6 +155,11 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   - Unlike SSE text-block mirroring, the spinner stays in `thinking` mode (not
     `responding`), thinking characters do not count toward response length, no
     SSE frame is mutated, and `.jsonl` transcripts remain untouched.
+- **Limits:** A thought is drawn no sooner than the server sends it. Opus 5.5
+  and Haiku 5.5 stream it as they think. Opus 5.6 and Sonnet 5.6 send empty
+  `thinking_delta`s until the block ends, then the whole summary at once, and no
+  request setting changes that (recorded on `2.1.355`). If thoughts show up only
+  when finished, record one turn's SSE frames before suspecting the hook.
 
 ### `subagent-prompt` — Show subagent prompts (`default=True`)
 
