@@ -371,10 +371,10 @@ What `doctor` covers — and what it does not:
   run under a throwaway `HOME`). A refused plugin marks its patch broken with
   the engine's reason (`"command.run" is not an event`), exactly as `apply` would
   before leaving it out; the bake then covers what remains.
-- **Does not prove:** interactive PTY rendering, `turn.step` / `ui.render` /
-  `agent.spawn` / `session.append` runtime flows, that the engine loads hooks
-  modules at all, `max-effort` persistence across sessions, virtual-FD
-  `settings.json` reads, custom-model routing, or TUI menu flows.
+- **Does not prove:** interactive PTY rendering, what any plugin hook does at
+  runtime, that the engine loads hooks modules at all, `max-effort` persistence
+  across sessions, virtual-FD `settings.json` reads, custom-model routing, or
+  TUI menu flows.
 
 ### 2. Inspecting a patched binary
 
@@ -392,7 +392,7 @@ trailing `//patch-cc {...}` manifest line).
     segment layout changed beyond `PT_BUN_AOT` + 3 `PT_LOAD` segments.
   - Inspect the `BUNAOT01` header around `+0x50..+0x100` to confirm `+0x59`,
     `+0x5C`, and `+0xF8` (`WTF::StringImpl` table).
-- **Plugin hooks (`ToolGroup`, `ToolResult`, `ToolUse`, `Spinner`, `Placed`, `agent.spawn`, `session.append`) stop firing:**
+- **Plugin hooks stop firing:**
   - `doctor` already asks the new binary's `plugin validate` about each
     patch's plugin and names the refused ones; a hook that validates but no
     longer fires is a changed prop or component, not a changed event.
@@ -413,4 +413,5 @@ trailing `//patch-cc {...}` manifest line).
   temp directory (never touching real `~/.claude/` or the installed binary)
   against a local mock Anthropic SSE server driving `thinking` → `Read` →
   `Write` → `Agent` → `text`, `/effort max` persistence across restarts,
-  custom-model routing, branding, `--version`, and peer-envelope unwrapping.
+  custom-model routing (by ID and by alias), branding, `--version`, and peer
+  messages arriving idle and mid-turn, with and without cached remote flags.

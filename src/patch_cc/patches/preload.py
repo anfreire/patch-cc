@@ -2,9 +2,7 @@
 
 All twelve visible patches (plus hidden ``peer-envelope``) compile into one
 minimal, self-contained preload module that Bun loads before Claude Code starts,
-paired with one minimal official Claude Code plugin per hook-backed patch (for
-``ui.render``, ``turn.step``, ``command.run``, ``agent.spawn`` and
-``session.append``)
+paired with one minimal official Claude Code plugin per hook-backed patch,
 materialized under ``$XDG_DATA_HOME/patch-cc/plugins/<patch-id>/``. The engine
 refuses a hooks module whole and allows one per plugin, so a plugin per patch is
 what keeps an event one build lacks from costing every other patch. Every
