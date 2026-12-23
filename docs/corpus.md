@@ -169,6 +169,7 @@ which is why the identity column is the hash (of the whole file,
 | `2.1.354` | 326 MB | `90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5` |
 | `2.1.355` | 326 MB | `74c5538dddbdbacc701f55ada9b49f5b28790929678fcefe7e2e0c0331e48eb2` |
 | `2.1.356` | 326 MB | `556830751c7013615cc6a1effdffc6fa8b6f7e851ac618426c58cc319fff68bc` |
+| `2.1.357` | 326 MB | `13a0a73b1ffac5dd027d6ae91715fe2d23f5c64d6a48ddf70b7012f9ece5dc62` |
 
 This set spans legacy JS+bytecode builds through Bun AOT (`BUNAOT01`,
 `2.1.339+`), so container rewriting, agent/model discovery, preload embedding,
