@@ -1,4 +1,4 @@
-"""The patch registry: all eleven visible patches plus hidden peer-envelope.
+"""The patch registry: all twelve visible patches plus hidden peer-envelope.
 
 ``custom-models`` runs before ``subagent-models`` on purpose so a subagent
 pinned to a custom model lands only when ``custom-models`` actually registered
@@ -141,6 +141,14 @@ def _spinner_tips(
     outcome.applied = 1
 
 
+def _sixel_images(
+    _bundle: Bundle, _options: Options, config: RuntimeConfig, outcome: Outcome
+) -> None:
+    config.sixel_images = True
+    outcome.candidates = 1
+    outcome.applied = 1
+
+
 def _version_marker(
     _bundle: Bundle, options: Options, config: RuntimeConfig, outcome: Outcome
 ) -> None:
@@ -185,6 +193,13 @@ ALL_PATCHES: list[Patch] = [
         group=GROUP_OUTPUT,
         fn=_thinking_inline,
         default=True,
+    ),
+    Patch(
+        id="sixel-images",
+        title="Show images as sixel",
+        group=GROUP_OUTPUT,
+        fn=_sixel_images,
+        default=False,
     ),
     Patch(
         id="max-effort",

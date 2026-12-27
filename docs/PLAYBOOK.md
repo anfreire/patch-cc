@@ -1,6 +1,6 @@
 # Patch playbook
 
-For maintainers. How all eleven visible patches (plus hidden `peer-envelope`)
+For maintainers. How all twelve visible patches (plus hidden `peer-envelope`)
 work at runtime, why each hook sits where it does, and how to diagnose or
 repair a surface when a Claude Code update changes underneath it.
 
@@ -293,6 +293,33 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
   every corpus build carries it, where the `ui.tip` event exists only from
   `2.1.332`; an explicit value in the file on disk wins. Watched on `2.1.314`
   and `2.1.339`.
+
+### `sixel-images` — Show images as sixel (`default=False`)
+
+- **What upstream does:** Draws pictures (its own preview of an image read, and
+  a plugin's `Image` element) through the kitty graphics protocol, or iTerm2's.
+  Windows Terminal has neither, but it has sixel.
+- **How it works** ([src/patch_cc/patches/sixel.py](../src/patch_cc/patches/sixel.py)):
+  Only in an interactive session with `WT_SESSION` set and `TMUX` unset.
+  1. **Queries:** takes the `XTVERSION` and kitty graphics queries out of the
+     output and answers them through `process.stdin.unshift` as kitty does. The
+     engine wants both: a graphics `OK` from a terminal it does not know leaves
+     pictures off. Only inline data (`t=d`) is answered; for files and shared
+     memory the engine keeps drawing the `alt`.
+  2. **Uploads:** decodes each upload (8-bit PNG without interlacing, or RGBA),
+     scales it to its cells at 10x20 pixels each, which is what Windows Terminal
+     counts a sixel cell as, and reduces it to 255 colors.
+  3. **Placeholders:** the engine marks a picture's place with runs of `U+10EEEE`
+     in ordinary text, the picture's id in the foreground color. Each run
+     becomes a sixel strip one line high, so the engine's own scrolling, clipping
+     and repainting carry the picture.
+- `process.stdout.write` is an accessor because Claude replaces that property at
+  startup, which drops a plain wrapper.
+- Sets `PATCH_CC_SIXEL=1`, by which a plugin can tell that `Image` draws here.
+- **Limits:** a picture it cannot decode leaves its place blank. The engine takes
+  the terminal for kitty wherever it goes by `XTVERSION`. A picture of 96x32
+  cells takes about half a second, once, and half a megabyte per full repaint.
+- **Watched** on `2.1.358` in Windows Terminal `1.25`. `doctor` proves none of it.
 
 ### `version-marker` — Mark `--version` as patched (`default=True`, configurable)
 

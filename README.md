@@ -57,6 +57,7 @@ patch-cc                       # then just run it
 | | Fix blank thinking blocks | Opt out of the server-side experiment that can empty every thinking block |
 | | Always show thinking | Expand finished thinking blocks inline without needing `ctrl+o` |
 | | Stream thinking live | Stream reasoning live above the spinner as the server sends it, without mutating SSE frames or transcripts (some models send each thought only once it is finished) |
+| | Show images as sixel | Draw pictures in Windows Terminal, which Claude Code itself supports only in kitty, Ghostty and iTerm2 |
 | | Show subagent prompts | Show the `Prompt:` sent to subagents outside `ctrl+o` |
 | Models & effort | Persist max effort | Remember `max` effort across new sessions while keeping in-session `/effort` switches working |
 | | Custom models | Register external models and route them to an Anthropic-compatible endpoint — see [Custom models](#custom-models) |

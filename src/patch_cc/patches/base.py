@@ -48,6 +48,7 @@ class RuntimeConfig:
     max_effort: bool = False
     subagent_models: dict[str, str] = field(default_factory=dict)
     spinner_tips: bool = False
+    sixel_images: bool = False
     peer_envelope: bool = False
     version_suffix: str | None = None
     endpoint: str = ""

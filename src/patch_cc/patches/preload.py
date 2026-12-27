@@ -1,6 +1,6 @@
 """Unified ``/$bunfs/root/__patch_cc.js`` preload and plugin generator.
 
-All eleven visible patches (plus hidden ``peer-envelope``) compile into one
+All twelve visible patches (plus hidden ``peer-envelope``) compile into one
 minimal, self-contained preload module that Bun loads before Claude Code starts,
 paired with one minimal official Claude Code plugin per hook-backed patch,
 materialized under ``$XDG_DATA_HOME/patch-cc/plugins/<patch-id>/``. The engine
@@ -24,6 +24,7 @@ from ..custom_models import (
     model_names,
 )
 from .base import RuntimeConfig, js_string
+from .sixel import SIXEL_BLOCK
 
 HOOKS_JSON = '{"modules":["./hooks.js"]}\n'
 HOOKS_MODULE = "hooks/hooks.js"
@@ -1072,7 +1073,9 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
     )
     need_json = config.strip_atis or has_custom
     need_fs = need_settings or has_custom or has_plugin or config.max_effort
-    need_cli_flags = has_plugin or has_custom or config.max_effort
+    need_cli_flags = (
+        has_plugin or has_custom or config.max_effort or config.sixel_images
+    )
 
     parts: list[str] = [
         "// patch-cc runtime preload\n",
@@ -1083,7 +1086,7 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
         "  }\n",
     ]
 
-    if need_fs or need_fetch:
+    if need_fs or need_fetch or config.sixel_images:
         parts.append(
             "  const _builtin = (m) => (typeof process.getBuiltinModule === 'function' "
             "? process.getBuiltinModule(m) : require(m));\n"
@@ -1146,6 +1149,8 @@ def render(config: RuntimeConfig, manifest_line: str = "") -> bytes:
                 raise ValueError(f"generated {patch_id} hooks.js must be pure ASCII")
             syntax.verify(module.encode("ascii"), label=f"patch-cc {patch_id} hooks.js")
         parts.append(_plugin_block(config, plugins))
+    if config.sixel_images:
+        parts.append(SIXEL_BLOCK)
     if config.version_suffix:
         parts.append(_version_marker_block(config.version_suffix))
 
