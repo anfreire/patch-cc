@@ -26,8 +26,11 @@ env:
   ROW: '^\| `[0-9]+\.[0-9]+\.[0-9]+` \| [0-9]+ MB \|'
 
 jobs:
-  watch:
+  check:
     runs-on: ubuntu-latest
+    outputs:
+      since: ${{ steps.due.outputs.since }}
+      head: ${{ steps.due.outputs.head }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,18 +65,80 @@ jobs:
           fi
           IFS=. read -r major minor patch <<< "$last"
           echo "since=$major.$minor.$((patch + 1))" | tee -a "$GITHUB_OUTPUT"
+          echo "head=$head" | tee -a "$GITHUB_OUTPUT"
 
-      - if: steps.due.outputs.since
-        uses: astral-sh/setup-uv@v6
+  macos:
+    needs: check
+    if: needs.check.outputs.since != ''
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+
+      - name: Fetch and test each build
+        id: test
+        env:
+          SINCE: ${{ needs.check.outputs.since }}
+          HEAD: ${{ needs.check.outputs.head }}
+        run: |
+          set -euo pipefail
+          uv run scripts/corpus.py sync --since "$SINCE" --until "$HEAD"
+          corpus=$(uv run python -c 'from patch_cc.patcher import backup_dir; print(backup_dir())')
+          test -f "$corpus/$HEAD.orig"
+          builds=$(uv run python -c '
+          from patch_cc.patcher import backup_dir
+          for p in sorted(backup_dir().glob("*.orig"), key=lambda p: tuple(int(x) for x in p.stem.split("."))):
+              print(p)
+          ')
+          while IFS= read -r build; do
+            [ -n "$build" ] || continue
+            version=$(basename "$build" .orig)
+            if ! uv run patch-cc doctor "$build" 2>&1 | tee "$RUNNER_TEMP/report"; then
+              echo "broken=$version" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done <<< "$builds"
+
+      - name: Report the build doctor fails on
+        if: steps.test.outputs.broken
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.test.outputs.broken }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          {
+            echo "\`patch-cc doctor\` fails on Claude Code $VERSION (macOS) at $GITHUB_SHA ([run]($RUN_URL)):"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/report"
+            echo '```'
+            echo
+            echo "The watch waits while this is open. Closing it tests again, against main as it is then."
+          } > "$RUNNER_TEMP/issue.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Claude Code $VERSION (macOS): doctor fails" --body-file "$RUNNER_TEMP/issue.md"
+          exit 1
+
+  watch:
+    needs: [check, macos]
+    if: needs.check.outputs.since != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
 
       - name: Fetch, test and record each build
         id: test
-        if: steps.due.outputs.since
         env:
-          SINCE: ${{ steps.due.outputs.since }}
+          SINCE: ${{ needs.check.outputs.since }}
+          HEAD: ${{ needs.check.outputs.head }}
         run: |
           set -euo pipefail
-          uv run scripts/corpus.py sync --since "$SINCE"
+          uv run scripts/corpus.py sync --since "$SINCE" --until "$HEAD"
           corpus=$(uv run python -c 'from patch_cc.patcher import backup_dir; print(backup_dir())')
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

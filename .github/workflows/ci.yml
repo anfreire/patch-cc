@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -23,10 +23,37 @@ jobs:
         run: uv sync --group dev
 
       - name: Lint
-        run: uv run ruff check src/
+        run: uv run ruff check src scripts
 
       - name: Format check
-        run: uv run ruff format --check src/
+        run: uv run ruff format --check src scripts
 
       - name: Type check
         run: uv run mypy src/patch_cc
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Type check
+        run: uv run mypy src/patch_cc
+
+      - name: Doctor latest macOS build
+        run: |
+          set -euo pipefail
+          uv run scripts/corpus.py sync
+          corpus=$(uv run python -c 'from patch_cc.patcher import backup_dir; print(backup_dir())')
+          shopt -s nullglob
+          builds=("$corpus"/*.orig)
+          test "${#builds[@]}" -gt 0
+          for build in "${builds[@]}"; do
+            uv run patch-cc doctor "$build"
+          done

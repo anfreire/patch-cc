@@ -214,7 +214,7 @@ def classify(version: Version, path: Path | None, plat: str) -> Entry:
     return Entry(version, state, want)
 
 
-def survey(floor: Version | None = None) -> list[Entry]:
+def survey(floor: Version | None = None, ceil: Version | None = None) -> list[Entry]:
     """The walk itself: every candidate, classified, in version order.
 
     The candidates are the span *and* everything the corpus already holds. The
@@ -229,7 +229,7 @@ def survey(floor: Version | None = None) -> list[Entry]:
     """
     plat = target()
     have = held()
-    head = parse((get(f"{CHANNEL}/latest") or b"").decode())
+    head = ceil or parse((get(f"{CHANNEL}/latest") or b"").decode())
     if head is None:
         raise SystemExit("the release channel did not answer with a version")
     floor = floor or (min(have) if have else head)
@@ -354,11 +354,21 @@ def main(argv: list[str] | None = None) -> int:
         metavar="VERSION",
         help="walk from this version instead of the oldest build already held",
     )
+    parser.add_argument(
+        "--until",
+        metavar="VERSION",
+        help="walk up to this version instead of the release channel's head",
+    )
     args = parser.parse_args(argv)
     floor = parse(args.since) if args.since else None
     if args.since and floor is None:
         parser.error(f"--since wants a dotted version, not {args.since!r}")
-    return VERBS[args.verb](survey(floor))
+    ceil = parse(args.until) if args.until else None
+    if args.until and ceil is None:
+        parser.error(f"--until wants a dotted version, not {args.until!r}")
+    if floor and ceil and floor > ceil:
+        parser.error(f"--since ({args.since}) is past --until ({args.until})")
+    return VERBS[args.verb](survey(floor, ceil))
 
 
 if __name__ == "__main__":
