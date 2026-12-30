@@ -76,7 +76,9 @@ class BuiltinAgent:
 def _decompress_zstd(raw: bytes) -> bytes | None:
     """Decompress a ``.zst`` embedded asset using stdlib (3.14+), zstandard, or zstd CLI."""
     try:
-        from compression import zstd as std_zstd  # type: ignore[import-not-found]
+        from compression import (  # type: ignore[import-not-found,import-untyped]
+            zstd as std_zstd,
+        )
 
         return std_zstd.decompress(raw)
     except Exception:  # noqa: BLE001, S110 - optional Python 3.14+ stdlib
