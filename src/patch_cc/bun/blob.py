@@ -57,7 +57,9 @@ FLAG_AOT = 1 << 14
 AOT_MAGIC = b"BUNAOT01"
 AOT_PAGE_OFFSET = 0x3FF8
 AOT_HEADER_MIN = 0x100
-#: Expected load VA of the AOT header (u64), used to resolve StringImpl pointers.
+#: Expected load VA of the AOT header (u64) on Linux; 0 on Mach-O, where
+#: ``+0xF8`` holds 8-byte ``ImageStringRecord`` entries instead of 24-byte
+#: ``WTF::StringImpl`` structs.
 AOT_OFF_VA = 0x38
 #: Header flag bytes that block ``--preload`` on compiled builds:
 #: ``+0x59`` = ``no_compile_function_source`` (pristine 1 -> clear to 0),
@@ -66,8 +68,10 @@ AOT_OFF_NO_COMPILE_FUNCTION_SOURCE = 0x59
 AOT_OFF_COMPILE_INSPECTOR = 0x5C
 AOT_PRISTINE_NO_COMPILE_FUNCTION_SOURCE = 1
 AOT_PRISTINE_COMPILE_INSPECTOR = 0
-#: ``(u32 rel_off, u32 byte_len)`` of the pre-initialized 24-byte
-#: ``WTF::StringImpl`` table inside the AOT image.
+#: ``(u32 rel_off, u32 byte_len)`` descriptors inside the ``BUNAOT01`` header:
+#: overflow ``u32`` table, string text pool, and string-record table.
+AOT_OFF_STRING_OVERFLOW = 0xD0
+AOT_OFF_STRING_TEXT = 0xD8
 AOT_OFF_STRING_IMPLS = 0xF8
 
 #: The single virtual module patch-cc embeds in the blob and runs via --preload.
@@ -154,30 +158,90 @@ class Blob:
         return None if module is None else self.payload(module.contents)
 
     def aot_strings(self) -> Iterator[bytes]:
-        """Yield 8-bit strings from the ``BUNAOT01`` ``WTF::StringImpl`` table.
-
-        Architecture-independent: the table stores 24-byte records
-        ``(u32 refcnt, u32 length, u64 ptr, u32 hashAndFlags, u32 pad)`` whose
-        ``ptr`` resolves against the header's own base VA at ``+0x38``. Used by
-        ``custom-models`` to discover the model IDs and aliases a compiled
-        binary already claims for itself.
-        """
+        """Yield 8-bit strings from the ``BUNAOT01`` string table."""
         aot_off = self.aot_offset()
         if aot_off is None:
             return
         view = memoryview(self.data)[aot_off : self.table_off]
-        limit = len(view)
-        (aot_va,) = struct.unpack_from("<Q", view, AOT_OFF_VA)
-        impls_rel, impls_len = struct.unpack_from("<II", view, AOT_OFF_STRING_IMPLS)
-        if impls_len == 0 or impls_len % 24 or impls_rel + impls_len > limit:
+        table = _aot_string_table(view)
+        if table is None:
             return
-        for pos in range(impls_rel, impls_rel + impls_len, 24):
-            _refcnt, length, ptr, hf, _pad = struct.unpack_from("<IIQII", view, pos)
-            if length == 0 or not (hf & 4):
+        limit = len(view)
+        impls_rel, impls_len = table.impls
+        if table.aot_va:
+            for pos in range(impls_rel, impls_rel + impls_len, 24):
+                _refcnt, length, ptr, hf, _pad = struct.unpack_from("<IIQII", view, pos)
+                if length == 0 or not (hf & 4):
+                    continue
+                rel = ptr - table.aot_va
+                if 0 <= rel <= limit - length:
+                    yield bytes(view[rel : rel + length])
+            return
+
+        txt_rel, txt_len = table.text
+        ovf_rel, ovf_len = table.overflow
+        ovf_words = ovf_len // 4
+        for pos in range(impls_rel, impls_rel + impls_len, 8):
+            rng, hf = struct.unpack_from("<II", view, pos)
+            if hf == 0 or hf & (1 << 24):
                 continue
-            rel = ptr - aot_va
-            if 0 <= rel <= limit - length:
-                yield bytes(view[rel : rel + length])
+            length, off = rng & 0xFF, rng >> 8
+            if length == 0:
+                idx = off
+                if idx >= ovf_words:
+                    continue
+                (word,) = struct.unpack_from("<I", view, ovf_rel + idx * 4)
+                length, off = word & 0xFF, word >> 8
+                if length == 0:
+                    if idx + 2 >= ovf_words:
+                        continue
+                    off, length = struct.unpack_from(
+                        "<II", view, ovf_rel + (idx + 1) * 4
+                    )
+            if length and off + length <= txt_len:
+                yield bytes(view[txt_rel + off : txt_rel + off + length])
+
+
+@dataclass(slots=True)
+class _AotStringTable:
+    aot_va: int
+    impls: tuple[int, int]
+    text: tuple[int, int] = (0, 0)
+    overflow: tuple[int, int] = (0, 0)
+
+
+def _in_bounds(
+    rel: int, length: int, limit: int, stride: int = 1, *, allow_empty: bool = False
+) -> bool:
+    if length == 0:
+        return allow_empty and rel <= limit
+    return rel > 0 and length % stride == 0 and rel + length <= limit
+
+
+def _aot_string_table(view: memoryview) -> _AotStringTable | None:
+    limit = len(view)
+    if limit < AOT_HEADER_MIN:
+        return None
+    (aot_va,) = struct.unpack_from("<Q", view, AOT_OFF_VA)
+    impls_rel, impls_len = struct.unpack_from("<II", view, AOT_OFF_STRING_IMPLS)
+    if aot_va:
+        if not _in_bounds(impls_rel, impls_len, limit, 24):
+            return None
+        return _AotStringTable(aot_va=aot_va, impls=(impls_rel, impls_len))
+    ovf_rel, ovf_len = struct.unpack_from("<II", view, AOT_OFF_STRING_OVERFLOW)
+    txt_rel, txt_len = struct.unpack_from("<II", view, AOT_OFF_STRING_TEXT)
+    if (
+        not _in_bounds(impls_rel, impls_len, limit, 8)
+        or not _in_bounds(txt_rel, txt_len, limit)
+        or not _in_bounds(ovf_rel, ovf_len, limit, 4, allow_empty=True)
+    ):
+        return None
+    return _AotStringTable(
+        aot_va=0,
+        impls=(impls_rel, impls_len),
+        text=(txt_rel, txt_len),
+        overflow=(ovf_rel, ovf_len),
+    )
 
 
 def parse(data: bytes) -> Blob:
@@ -279,18 +343,13 @@ def _validate_aot_header(data: bytes, aot_off: int, limit: int) -> None:
             f"(expected {AOT_PRISTINE_COMPILE_INSPECTOR}); "
             "the AOT header layout may have shifted -- refusing to patch"
         )
-    impls_rel, impls_len = struct.unpack_from(
-        "<II", data, aot_off + AOT_OFF_STRING_IMPLS
-    )
-    if (
-        impls_rel == 0
-        or impls_len == 0
-        or impls_len % 24
-        or aot_off + impls_rel + impls_len > limit
-    ):
+    if _aot_string_table(memoryview(data)[aot_off:limit]) is None:
+        impls_rel, impls_len = struct.unpack_from(
+            "<II", data, aot_off + AOT_OFF_STRING_IMPLS
+        )
         raise BlobError(
             f"BUNAOT01 string table header at +{AOT_OFF_STRING_IMPLS:#x} "
-            f"(rel={impls_rel:#x}, len={impls_len:#x}) is out of bounds; "
+            f"(rel={impls_rel:#x}, len={impls_len:#x}) is invalid or out of bounds; "
             "the AOT header layout may have shifted -- refusing to patch"
         )
 

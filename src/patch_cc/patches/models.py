@@ -106,9 +106,9 @@ def _decompress_zstd(raw: bytes) -> bytes | None:
 def claimed_model_names(bundle: Bundle) -> set[str]:
     """Model IDs and aliases the binary in hand already claims for itself.
 
-    On Bun AOT builds (``>= 2.1.339``), read arch-independently from the
-    ``BUNAOT01`` ``WTF::StringImpl`` table. On pre-AOT builds, scanned from the
-    bundled JS modules' raw bytes.
+    On Bun AOT builds (``>= 2.1.339``), read from the ``BUNAOT01`` string table
+    (24-byte ``WTF::StringImpl`` on Linux, 8-byte ``ImageStringRecord`` on
+    macOS). On pre-AOT builds, scanned from the bundled JS modules' raw bytes.
     """
     claimed: set[str] = set()
     if bundle.is_aot:
@@ -275,6 +275,10 @@ def validate_models(bundle: Bundle, models: list[CustomModel]) -> list[CustomMod
         raise ConfigurationError("custom-models requires at least one model")
     validated = models_from(model_values(models))
     claimed = claimed_model_names(bundle)
+    if not claimed:
+        raise ConfigurationError(
+            "could not discover built-in Claude model names in this build"
+        )
     taken = sorted({name for name in model_names(validated) if name in claimed})
     if taken:
         joined = ", ".join(repr(name) for name in taken)

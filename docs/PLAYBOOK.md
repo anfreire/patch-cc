@@ -213,8 +213,9 @@ Preload & plugin renderer: [src/patch_cc/patches/preload.py](../src/patch_cc/pat
 
 - **Built-in collision guard** ([src/patch_cc/patches/models.py](../src/patch_cc/patches/models.py)):
   `claimed_model_names(bundle)` enumerates built-in Claude model IDs and aliases
-  from the `BUNAOT01` `+0xF8` `WTF::StringImpl` table (AOT) or JS modules
-  (pre-AOT). `validate_models` refuses any colliding ID or alias.
+  from the `BUNAOT01` `+0xF8` string table ([INTERNALS.md](INTERNALS.md)) or JS
+  modules (pre-AOT). `validate_models` refuses any colliding ID or alias, as
+  well as any build where discovery returns nothing.
 - **In-memory `settings.json` overlay:**
   Wraps sync `fs` reads (`lstatSync`, `realpathSync`, `statSync`, `openSync`,
   `fstatSync`, `readSync`, `closeSync`, `readFileSync`) with virtual FDs while
@@ -384,8 +385,10 @@ trailing `//patch-cc {...}` manifest line).
 - **Container / boot fails in `doctor` or `apply`:**
   - Inspect ELF program headers with `readelf -l <binary>` to see if `.bun`'s
     segment layout changed beyond `PT_BUN_AOT` + 3 `PT_LOAD` segments.
+  - On macOS, inspect `otool -l <binary>` for contiguous `__BUN*` segments and
+    confirm only `__LINKEDIT` follows the tail segment.
   - Inspect the `BUNAOT01` header around `+0x50..+0x100` to confirm `+0x59`,
-    `+0x5C`, and `+0xF8` (`WTF::StringImpl` table).
+    `+0x5C`, and `+0xD0`/`+0xD8`/`+0xF8` (string table).
 - **Plugin hooks stop firing:**
   - `doctor` already asks the new binary's `plugin validate` about each
     patch's plugin and names the refused ones; a hook that validates but no

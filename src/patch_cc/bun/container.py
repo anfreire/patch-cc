@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import struct
 import subprocess
@@ -106,10 +105,9 @@ def write(
             patched_bytes = elf.write_section(raw, section)
             with open(tmp, "wb") as handle:
                 handle.write(patched_bytes)
-            os.chmod(tmp, os.stat(bundle.path).st_mode & 0o7777)
         else:
-            shutil.copy2(bundle.path, tmp)
-            macho.write_section(tmp, section)
+            macho.write_section(bundle.path, section, out_path=tmp)
+        os.chmod(tmp, os.stat(bundle.path).st_mode & 0o7777)
 
         verify(tmp, preload_source, pristine=bundle.blob)
         if boot_check:

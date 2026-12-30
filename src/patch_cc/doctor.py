@@ -117,11 +117,16 @@ def dryrun(bundle: Bundle, show_hidden: bool = False) -> DryRun:
     """Compose every patch against ``bundle`` and syntax-check preload + plugin."""
     agents = discover_agents(bundle)
     models = discover_models(bundle)
+    claimed = claimed_model_names(bundle)
     undiscovered: list[str] = []
     if not agents:
         undiscovered.append("built-in subagents: none discovered in this build")
     if not models:
         undiscovered.append("subagent model aliases: none discovered in this build")
+    if not claimed:
+        undiscovered.append(
+            "built-in Claude model names: none discovered in this build"
+        )
 
     config, options, results = compose(
         bundle, listed(show_hidden), _synthetic_options(agents, models)
@@ -129,7 +134,7 @@ def dryrun(bundle: Bundle, show_hidden: bool = False) -> DryRun:
     result = DryRun(
         results=results,
         is_aot=bundle.is_aot,
-        claimed_models=len(claimed_model_names(bundle)),
+        claimed_models=len(claimed),
         agents=agents,
         models=[INHERIT, *models],
         undiscovered=undiscovered,
